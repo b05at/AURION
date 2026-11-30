@@ -7,6 +7,11 @@ plugins {
 val buildNumber = (System.getenv("GITHUB_RUN_NUMBER") ?: "1").toInt()
 
 android {
+    // Lint kann die mit Java 25 gebauten LiteRT-LM-Klassen nicht lesen
+    lint {
+        checkReleaseBuilds = false
+        abortOnError = false
+    }
     namespace = "cc.szakacs.aurion"
     compileSdk = 35
 
