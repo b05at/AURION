@@ -74,6 +74,8 @@ dependencies {
 
     // Lokales LLM (on-device)
     implementation("com.google.mediapipe:tasks-genai:0.10.27")
+    // LiteRT-LM: Googles neue On-Device-LLM-Laufzeit (Gemma 4, .litertlm)
+    implementation("com.google.ai.edge.litertlm:litertlm-android:latest.release")
     // MPImage/BitmapImageBuilder für Bild-Eingaben (Gemma 3n)
     implementation("com.google.mediapipe:tasks-core:0.10.21")
 

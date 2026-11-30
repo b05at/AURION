@@ -50,6 +50,11 @@
         android:theme="@style/Theme.Aurion"
         tools:targetApi="35">
 
+        <!-- GPU-Beschleunigung für LiteRT-LM (falls vorhanden) -->
+        <uses-native-library android:name="libvndksupport.so" android:required="false" />
+        <uses-native-library android:name="libOpenCL.so" android:required="false" />
+
+
         <activity
             android:name=".ui.MainActivity"
             android:exported="true"

@@ -30,7 +30,12 @@ data class HfFile(val repo: String, val path: String, val size: Long) {
 /** Zugriff auf Hugging Face: Modelle suchen und passende Dateien auflisten */
 object HfHub {
     /** MediaPipe/LiteRT lädt .task-Bundles */
-    fun supported(path: String) = path.endsWith(".task", true)
+    fun supported(path: String): Boolean {
+        val n = path.substringAfterLast('/').lowercase()
+        if (n.contains("-web.") || n.contains("_npu") || n.contains("qualcomm") || n.contains("intel_") ||
+            n.contains("google_tensor") || n.contains("mediatek")) return false   // Browser- oder Chip-Spezialversionen
+        return n.endsWith(".task") || n.endsWith(".litertlm")
+    }
 
     private fun get(ctx: Context, url: String): String {
         val c = java.net.URL(url).openConnection() as java.net.HttpURLConnection
@@ -99,6 +104,22 @@ object ModelManager {
 
     val options = listOf(
         ModelOption(
+            id = "gemma4-e2b",
+            title = "Gemma 4 · E2B (empfohlen)",
+            description = "Neuestes Google-Modell: klügstes Deutsch, sieht Bilder & Bildschirm, schnell durch LiteRT-LM – ohne Token",
+            url = "https://huggingface.co/litert-community/gemma-4-E2B-it-litert-lm/resolve/main/gemma-4-E2B-it.litertlm",
+            fileName = "gemma-4-E2B-it.litertlm",
+            sizeLabel = "≈ 2,6 GB",
+        ),
+        ModelOption(
+            id = "gemma4-e4b",
+            title = "Gemma 4 · E4B (stärker, langsamer)",
+            description = "Noch bessere Antworten, braucht viel Arbeitsspeicher – auf 8-GB-Handys eher träge",
+            url = "https://huggingface.co/litert-community/gemma-4-E4B-it-litert-lm/resolve/main/gemma-4-E4B-it.litertlm",
+            fileName = "gemma-4-E4B-it.litertlm",
+            sizeLabel = "≈ 3,7 GB",
+        ),
+        ModelOption(
             id = "gemma3n-e2b",
             title = "Gemma 3n · E2B (sieht Bilder)",
             description = "Versteht Bilder & Bildschirm direkt, beste Qualität – braucht HF-Token + Lizenz-Zustimmung",
@@ -109,7 +130,7 @@ object ModelManager {
         ),
         ModelOption(
             id = "qwen25-15b",
-            title = "Qwen 2.5 · 1.5B (empfohlen)",
+            title = "Qwen 2.5 · 1.5B",
             description = "Gutes Deutsch & Englisch, schnell genug für Assistent-Aufgaben",
             url = "https://huggingface.co/litert-community/Qwen2.5-1.5B-Instruct/resolve/main/Qwen2.5-1.5B-Instruct_multi-prefill-seq_q8_ekv4096.task",
             fileName = "Qwen2.5-1.5B-Instruct_multi-prefill-seq_q8_ekv4096.task",
@@ -129,7 +150,7 @@ object ModelManager {
         File(ctx.getExternalFilesDir(null) ?: ctx.filesDir, "models").apply { mkdirs() }
 
     fun installed(ctx: Context): List<File> =
-        modelDir(ctx).listFiles { f -> f.isFile && (f.name.endsWith(".task") || f.name.endsWith(".bin")) }
+        modelDir(ctx).listFiles { f -> f.isFile && (f.name.endsWith(".task") || f.name.endsWith(".bin") || f.name.endsWith(".litertlm")) }
             ?.sortedBy { it.name }.orEmpty()
 
     fun startDownload(ctx: Context, opt: ModelOption) {
@@ -200,7 +221,7 @@ object ModelManager {
 
     /** Eigene .task-Datei (per Dateiauswahl) übernehmen */
     suspend fun importFrom(ctx: Context, uri: Uri, name: String): File = withContext(Dispatchers.IO) {
-        val safe = name.replace(Regex("[^A-Za-z0-9._-]"), "_").let { if (it.endsWith(".task")) it else "$it.task" }
+        val safe = name.replace(Regex("[^A-Za-z0-9._-]"), "_").let { if (it.endsWith(".task") || it.endsWith(".litertlm")) it else "$it.task" }
         val target = File(modelDir(ctx), safe)
         ctx.contentResolver.openInputStream(uri)!!.use { input ->
             target.outputStream().use { input.copyTo(it, 1 shl 20) }

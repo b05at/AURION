@@ -14,6 +14,17 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import java.io.File
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import com.google.ai.edge.litertlm.Backend
+import com.google.ai.edge.litertlm.Content
+import com.google.ai.edge.litertlm.Contents
+import com.google.ai.edge.litertlm.ConversationConfig
+import com.google.ai.edge.litertlm.Engine
+import com.google.ai.edge.litertlm.EngineConfig
+import com.google.ai.edge.litertlm.Message
+import com.google.ai.edge.litertlm.MessageCallback
+import com.google.ai.edge.litertlm.SamplerConfig
 
 data class Turn(val user: Boolean, val text: String)
 
@@ -30,9 +41,18 @@ class LlmEngine private constructor(private val ctx: Context) {
     @Volatile private var stopFlag = false
     @Volatile private var activeSession: LlmInferenceSession? = null
 
+    // LiteRT-LM (.litertlm, z. B. Gemma 4) – Googles neue, schnellere Laufzeit
+    private var lm: Engine? = null
+    private var lmPath: String? = null
+    @Volatile private var activeConversation: com.google.ai.edge.litertlm.Conversation? = null
+    /** Welche Hardware gerade rechnet (für die Einstellungen) */
+    @Volatile var backendLabel: String? = null
+        private set
+
     /** Laufende Antwort abbrechen (Stopp-Knopf). Der bisher geschriebene Text bleibt erhalten. */
     fun stopGeneration() {
         stopFlag = true
+        activeConversation?.let { c -> runCatching { c.cancelProcess() } }
         activeSession?.let { s ->
             // Je nach MediaPipe-Version vorhanden – daher per Reflexion
             runCatching { s.javaClass.getMethod("cancelGenerateResponseAsync").invoke(s) }
@@ -42,9 +62,41 @@ class LlmEngine private constructor(private val ctx: Context) {
     val modelPath: String? get() = Settings.get(ctx).modelPath?.takeIf { File(it).exists() }
     val isAvailable: Boolean get() = modelPath != null
 
-    /** Gemma 3n kann Bilder direkt verstehen */
+    /** Gemma 3n und Gemma 4 können Bilder direkt verstehen */
     val supportsVision: Boolean
-        get() = modelPath?.let { File(it).name.lowercase().let { n -> n.contains("gemma-3n") || n.contains("gemma3n") } } == true
+        get() = modelPath?.let { File(it).name.lowercase().let { n ->
+            n.contains("gemma-3n") || n.contains("gemma3n") || n.contains("gemma-4") || n.contains("gemma4")
+        } } == true
+
+    private fun isLiteRtLm(path: String) = path.endsWith(".litertlm", ignoreCase = true)
+
+    /** LiteRT-LM laden: zuerst Grafikchip (schnell), sonst Prozessor */
+    private fun ensureLm(): Engine {
+        val path = modelPath ?: throw IllegalStateException("Kein Sprachmodell installiert")
+        lm?.let { if (lmPath == path) return it }
+        release()
+        val vision = supportsVision
+        var last: Throwable? = null
+        for (gpu in listOf(true, false)) {
+            try {
+                val cfg = EngineConfig(
+                    modelPath = path,
+                    backend = if (gpu) Backend.GPU() else Backend.CPU(),
+                    visionBackend = if (vision) (if (gpu) Backend.GPU() else Backend.CPU()) else null,
+                    maxNumTokens = 4096,
+                    cacheDir = ctx.cacheDir.absolutePath,
+                )
+                val e = Engine(cfg)
+                e.initialize()
+                lm = e; lmPath = path
+                backendLabel = if (gpu) "Grafikchip (GPU)" else "Prozessor (CPU)"
+                return e
+            } catch (t: Throwable) {
+                last = t
+            }
+        }
+        throw IllegalStateException("Modell konnte nicht geladen werden: ${last?.message}")
+    }
 
     private fun maxTokensFor(path: String): Int =
         Regex("ekv(\\d+)").find(File(path).name.lowercase())?.groupValues?.get(1)?.toIntOrNull()?.coerceAtMost(4096) ?: 2048
@@ -66,7 +118,7 @@ class LlmEngine private constructor(private val ctx: Context) {
 
     /** Vorab laden, damit die erste Antwort schneller kommt */
     suspend fun warmUp() = withContext(Dispatchers.IO) {
-        mutex.withLock { runCatching { ensureLoaded() } }
+        mutex.withLock { runCatching { if (modelPath?.let { isLiteRtLm(it) } == true) ensureLm() else ensureLoaded() } }
     }
 
     /**
@@ -87,7 +139,9 @@ class LlmEngine private constructor(private val ctx: Context) {
             var attempt = 0
             while (true) {
                 try {
-                    return@withLock generate(system, history, user, temperature, image, onPartial)
+                    return@withLock if (modelPath?.let { isLiteRtLm(it) } == true)
+                        generateLm(system, history, user, temperature, image, onPartial)
+                    else generate(system, history, user, temperature, image, onPartial)
                 } catch (e: Exception) {
                     val busy = e.message?.contains("still processing", ignoreCase = true) == true ||
                         e.message?.contains("done=true", ignoreCase = true) == true
@@ -158,6 +212,80 @@ class LlmEngine private constructor(private val ctx: Context) {
         }
     }
 
+    /** Antwort mit LiteRT-LM: echtes Chat-Format mit Systemanweisung und Verlauf */
+    private fun generateLm(
+        system: String,
+        history: List<Turn>,
+        user: String,
+        temperature: Float,
+        image: Bitmap?,
+        onPartial: ((String) -> Unit)?,
+    ): String {
+        val engine = ensureLm()
+        var budget = 6000
+        val trimmed = ArrayList<Turn>()
+        for (t in history.asReversed()) {
+            budget -= t.text.length
+            if (budget < 0) break
+            trimmed.add(0, t)
+        }
+        // Verlauf muss mit dem Nutzer beginnen und sich abwechseln
+        val msgs = ArrayList<Message>()
+        var expectUser = true
+        for (t in trimmed) {
+            if (t.user != expectUser) continue
+            msgs += if (t.user) Message.user(t.text) else Message.model(t.text)
+            expectUser = !expectUser
+        }
+        if (!expectUser) msgs.removeAt(msgs.size - 1)
+
+        val conv = engine.createConversation(
+            ConversationConfig(
+                systemInstruction = Contents.of(system.trim()),
+                initialMessages = msgs,
+                samplerConfig = SamplerConfig(topK = 40, topP = 0.95, temperature = temperature.toDouble()),
+            )
+        )
+        stopFlag = false
+        activeConversation = conv
+        try {
+            val parts = ArrayList<Content>()
+            if (image != null && supportsVision) {
+                val bos = java.io.ByteArrayOutputStream()
+                scaled(image).compress(Bitmap.CompressFormat.JPEG, 90, bos)
+                parts += Content.ImageBytes(bos.toByteArray())
+            }
+            parts += Content.Text(user)
+            val sb = StringBuilder()
+            val done = CountDownLatch(1)
+            var error: Throwable? = null
+            conv.sendMessageAsync(Contents.of(parts), object : MessageCallback {
+                override fun onMessage(message: Message) {
+                    if (stopFlag) return
+                    val chunk = message.toString()
+                    if (chunk.isEmpty()) return
+                    synchronized(sb) { sb.append(chunk) }
+                    onPartial?.let { cb -> runCatching { cb(clean(synchronized(sb) { sb.toString() })) } }
+                }
+                override fun onDone() { done.countDown() }
+                override fun onError(throwable: Throwable) { error = throwable; done.countDown() }
+            })
+            // Warten bis fertig (max. 3 Minuten), Stopp bricht sofort ab
+            val t0 = System.currentTimeMillis()
+            while (!done.await(50, TimeUnit.MILLISECONDS)) {
+                if (stopFlag) { runCatching { conv.cancelProcess() }; done.await(2, TimeUnit.SECONDS); break }
+                if (System.currentTimeMillis() - t0 > 180_000) { runCatching { conv.cancelProcess() }; break }
+            }
+            val text = clean(synchronized(sb) { sb.toString() })
+            if (stopFlag) return text.ifBlank { "⏹ Abgebrochen." }
+            if (text.isBlank() && error != null) throw IllegalStateException(error?.message ?: "Fehler im Sprachmodell")
+            return text
+        } finally {
+            activeConversation = null
+            runCatching { conv.close() }
+        }
+    }
+
     private fun scaled(b: Bitmap): Bitmap {
         val max = 768
         val f = max.toFloat() / maxOf(b.width, b.height)
@@ -189,6 +317,7 @@ class LlmEngine private constructor(private val ctx: Context) {
 
     private fun clean(s: String): String = s
         .replace(Regex("<think>[\\s\\S]*?</think>"), "")
+        .replace(Regex("<\\|channel\\|?>?thought[\\s\\S]*?<channel\\|>"), "")
         .replace("<|im_end|>", "").replace("<end_of_turn>", "").replace("<|endoftext|>", "")
         // Manche Modelle schreiben Zeilenumbrüche als Text "\\n"
         .replace("\\r\\n", "\n").replace("\\n", "\n").replace("\\t", "  ")
@@ -201,6 +330,10 @@ class LlmEngine private constructor(private val ctx: Context) {
         llm?.close()
         llm = null
         loadedPath = null
+        runCatching { lm?.close() }
+        lm = null
+        lmPath = null
+        backendLabel = null
     }
 
     companion object {

@@ -1447,7 +1447,7 @@ private fun ModelSection() {
                 dl = DownloadState(true, 0f, false, false)
             }
             Spacer(Modifier.height(12.dp))
-            SecondaryButton(if (importing) "Wird importiert …" else "Eigene .task-Datei wählen", Modifier.fillMaxWidth(), enabled = !importing) {
+            SecondaryButton(if (importing) "Wird importiert …" else "Eigene Modelldatei wählen", Modifier.fillMaxWidth(), enabled = !importing) {
                 picker.launch(arrayOf("*/*"))
             }
             Text(
@@ -1479,8 +1479,8 @@ private fun HfModelPicker(installedNames: Set<String>, onDownload: (cc.szakacs.a
                 .onSuccess { all ->
                     files = all.filter { hub.supported(it.path) }.sortedBy { it.size }
                     if (files.isEmpty()) error = if (all.any { it.path.endsWith(".gguf", true) })
-                        "Dieses Repo hat nur GGUF-Dateien. Aurion braucht LiteRT/MediaPipe-Modelle (.task) – such z. B. bei „litert-community“."
-                    else "Keine passende .task-Datei in diesem Repo."
+                        "Dieses Repo hat nur GGUF-Dateien. Aurion braucht LiteRT-Modelle (.litertlm oder .task) – such z. B. bei „litert-community“."
+                    else "Keine passende .litertlm- oder .task-Datei in diesem Repo."
                 }
                 .onFailure { error = it.message }
             busy = false
@@ -1492,7 +1492,7 @@ private fun HfModelPicker(installedNames: Set<String>, onDownload: (cc.szakacs.a
         error = null
         when (val p = hub.parse(query)) {
             is cc.szakacs.aurion.llm.HfHub.Parsed.Direct ->
-                if (hub.supported(p.file.path)) confirm = p.file else error = "Aurion kann nur .task-Modelle (LiteRT/MediaPipe) laden."
+                if (hub.supported(p.file.path)) confirm = p.file else error = "Aurion lädt nur LiteRT-Modelle (.litertlm oder .task)."
             is cc.szakacs.aurion.llm.HfHub.Parsed.Repo -> { repos = emptyList(); openRepo(p.repo) }
             is cc.szakacs.aurion.llm.HfHub.Parsed.Search -> {
                 busy = true; repo = null; files = emptyList()
@@ -1521,7 +1521,7 @@ private fun HfModelPicker(installedNames: Set<String>, onDownload: (cc.szakacs.a
 
     Text("Von Hugging Face hinzufügen", style = MaterialTheme.typography.titleMedium, color = AurionColors.TextHigh)
     Text(
-        "Suchbegriff, Repo-Name (z. B. litert-community/Phi-4-mini-instruct) oder Link zu einer .task-Datei.",
+        "Suchbegriff, Repo-Name (z. B. litert-community/gemma-4-E2B-it-litert-lm) oder Link zu einer .litertlm- bzw. .task-Datei.",
         style = MaterialTheme.typography.bodyMedium, color = AurionColors.TextMid
     )
     Spacer(Modifier.height(6.dp))
@@ -1537,7 +1537,7 @@ private fun HfModelPicker(installedNames: Set<String>, onDownload: (cc.szakacs.a
         colors = fieldColors()
     )
     Row(Modifier.padding(top = 6.dp).horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-        listOf("litert-community", "gemma", "qwen", "phi", "llama", "deepseek").forEach { q ->
+        listOf("litert-community", "gemma-4", "qwen", "phi", "llama", "deepseek").forEach { q ->
             Text(
                 q, color = AurionColors.TextHigh, fontSize = 13.sp,
                 modifier = Modifier.clip(RoundedCornerShape(14.dp)).background(Color(0x262F7BFF))
@@ -1566,7 +1566,7 @@ private fun HfModelPicker(installedNames: Set<String>, onDownload: (cc.szakacs.a
                     Text(f.name, color = AurionColors.TextHigh, style = MaterialTheme.typography.bodyMedium)
                     Text(
                         cc.szakacs.aurion.llm.ModelManager.sizeLabelOf(f.size) +
-                            (if (f.name.contains("gemma-3n", true)) " · sieht Bilder" else "") + (if (have) " · installiert" else ""),
+                            (if (f.name.contains("gemma-3n", true) || f.name.contains("gemma-4", true)) " · sieht Bilder" else "") + (if (have) " · installiert" else ""),
                         color = AurionColors.TextLow, fontSize = 12.sp
                     )
                 }
