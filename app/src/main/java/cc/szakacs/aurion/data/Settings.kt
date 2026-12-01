@@ -80,6 +80,11 @@ class Settings private constructor(private val p: SharedPreferences) {
         p.edit().putString("llmPlan:" + java.io.File(path).name, appVersion() + "|" + plan).apply()
     }
 
+    /** Absturzschutz: Ladeart, die gerade versucht wird ("datei|plan") */
+    var llmTrying: String?
+        get() = p.getString("llmTrying", null)
+        set(v) { p.edit().putString("llmTrying", v).commit() }
+
     private fun appVersion(): String = runCatching {
         val c = appCtx!!
         c.packageManager.getPackageInfo(c.packageName, 0).longVersionCode.toString()

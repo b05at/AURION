@@ -92,6 +92,12 @@ class LlmEngine private constructor(private val ctx: Context) {
         // Zuletzt funktionierende Ladeart zuerst – spart Fehlversuche beim Start
         val remembered = s.llmPlanFor(path)
         plans.firstOrNull { it.key == remembered }?.let { r -> plans = listOf(r) + plans.filter { it != r } }
+        // Ist die App beim letzten Laden abgestürzt? Dann diese Ladeart überspringen
+        val crashed = s.llmTrying?.takeIf { it.substringBefore('|') == File(path).name }?.substringAfter('|')
+        if (crashed != null) {
+            plans = plans.filter { it.key != crashed }.ifEmpty { allPlans.filter { !it.gpu } }
+            s.llmTrying = null
+        }
         return plans
     }
 
@@ -104,6 +110,7 @@ class LlmEngine private constructor(private val ctx: Context) {
         val threads = Runtime.getRuntime().availableProcessors().coerceIn(2, 6)
         var last: Throwable? = null
         for (p in plansFor(path)) {
+            Settings.get(ctx).llmTrying = File(path).name + "|" + p.key
             try {
                 val main: Backend = if (p.gpu) Backend.GPU() else Backend.CPU(threadCount = threads)
                 val cfg = EngineConfig(
@@ -123,8 +130,10 @@ class LlmEngine private constructor(private val ctx: Context) {
                 lm = e; lmPath = path
                 backendLabel = p.label
                 Settings.get(ctx).setLlmPlanFor(path, p.key)
+                Settings.get(ctx).llmTrying = null
                 return e
             } catch (t: Throwable) {
+                Settings.get(ctx).llmTrying = null
                 last = t
             }
         }
