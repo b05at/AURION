@@ -112,6 +112,14 @@ object ModelManager {
             sizeLabel = "≈ 2,6 GB",
         ),
         ModelOption(
+            id = "gemma4-e2b-gpu",
+            title = "Gemma 4 · E2B GPU-optimiert",
+            description = "Wie oben, aber speziell für den Grafikchip vorbereitet – lädt und antwortet schneller, wenn die GPU genutzt werden kann",
+            url = "https://huggingface.co/litert-community/gemma-4-E2B-it-litert-lm/resolve/main/gemma-4-E2B-it-gpu.litertlm",
+            fileName = "gemma-4-E2B-it-gpu.litertlm",
+            sizeLabel = "≈ 2,3 GB",
+        ),
+        ModelOption(
             id = "gemma4-e4b",
             title = "Gemma 4 · E4B (stärker, langsamer)",
             description = "Noch bessere Antworten, braucht viel Arbeitsspeicher – auf 8-GB-Handys eher träge",

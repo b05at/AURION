@@ -70,26 +70,59 @@ class LlmEngine private constructor(private val ctx: Context) {
 
     private fun isLiteRtLm(path: String) = path.endsWith(".litertlm", ignoreCase = true)
 
-    /** LiteRT-LM laden: zuerst Grafikchip (schnell), sonst Prozessor */
+    /** Eine Ladeart: Hardware + Optimierungen */
+    private data class Plan(val key: String, val gpu: Boolean, val fp16: Boolean, val mtp: Boolean, val label: String)
+
+    private val allPlans = listOf(
+        Plan("gpu_mtp", gpu = true, fp16 = true, mtp = true, label = "Grafikchip (GPU) · FP16 · MTP"),
+        Plan("gpu_fp16", gpu = true, fp16 = true, mtp = false, label = "Grafikchip (GPU) · FP16"),
+        Plan("gpu", gpu = true, fp16 = false, mtp = false, label = "Grafikchip (GPU)"),
+        Plan("cpu", gpu = false, fp16 = false, mtp = false, label = "Prozessor (CPU)"),
+    )
+
+    /** Gewählte Hardware ("auto", "gpu", "cpu") */
+    private fun plansFor(path: String): List<Plan> {
+        val s = Settings.get(ctx)
+        val pref = s.llmBackend
+        var plans = when (pref) {
+            "cpu" -> allPlans.filter { !it.gpu }
+            "gpu" -> allPlans.filter { it.gpu }
+            else -> allPlans
+        }
+        // Zuletzt funktionierende Ladeart zuerst – spart Fehlversuche beim Start
+        val remembered = s.llmPlanFor(path)
+        plans.firstOrNull { it.key == remembered }?.let { r -> plans = listOf(r) + plans.filter { it != r } }
+        return plans
+    }
+
+    /** LiteRT-LM laden: Grafikchip mit FP16 und Mehrwort-Vorhersage (MTP), sonst schrittweise einfacher */
     private fun ensureLm(): Engine {
         val path = modelPath ?: throw IllegalStateException("Kein Sprachmodell installiert")
         lm?.let { if (lmPath == path) return it }
         release()
         val vision = supportsVision
+        val threads = Runtime.getRuntime().availableProcessors().coerceIn(2, 6)
         var last: Throwable? = null
-        for (gpu in listOf(true, false)) {
+        for (p in plansFor(path)) {
             try {
+                val main: Backend = if (p.gpu) Backend.GPU() else Backend.CPU(threadCount = threads)
                 val cfg = EngineConfig(
                     modelPath = path,
-                    backend = if (gpu) Backend.GPU() else Backend.CPU(),
-                    visionBackend = if (vision) (if (gpu) Backend.GPU() else Backend.CPU()) else null,
+                    backend = main,
+                    visionBackend = if (vision) (if (p.gpu) Backend.GPU() else Backend.CPU(threadCount = threads)) else null,
                     maxNumTokens = 4096,
+                    maxNumImages = if (vision) 1 else null,
                     cacheDir = ctx.cacheDir.absolutePath,
+                    activationDataType = if (p.fp16) com.google.ai.edge.litertlm.ActivationDataType.FLOAT16 else null,
+                    speculativeDecodingConfig = if (p.mtp)
+                        com.google.ai.edge.litertlm.SpeculativeDecodingConfig(mode = com.google.ai.edge.litertlm.SpeculativeDecodingMode.ADAPTIVE)
+                    else null,
                 )
                 val e = Engine(cfg)
                 e.initialize()
                 lm = e; lmPath = path
-                backendLabel = if (gpu) "Grafikchip (GPU)" else "Prozessor (CPU)"
+                backendLabel = p.label
+                Settings.get(ctx).setLlmPlanFor(path, p.key)
                 return e
             } catch (t: Throwable) {
                 last = t
@@ -98,6 +131,10 @@ class LlmEngine private constructor(private val ctx: Context) {
         throw IllegalStateException("Modell konnte nicht geladen werden: ${last?.message}")
     }
 
+    /** Gemessene Geschwindigkeit der letzten Antwort (Tokens pro Sekunde, geschätzt) */
+    @Volatile var lastTokensPerSec: Float? = null
+        private set
+
     private fun maxTokensFor(path: String): Int =
         Regex("ekv(\\d+)").find(File(path).name.lowercase())?.groupValues?.get(1)?.toIntOrNull()?.coerceAtMost(4096) ?: 2048
 
@@ -105,15 +142,25 @@ class LlmEngine private constructor(private val ctx: Context) {
         val path = modelPath ?: throw IllegalStateException("Kein Sprachmodell installiert")
         llm?.let { if (loadedPath == path) return it }
         llm?.close()
-        val builder = LlmInference.LlmInferenceOptions.builder()
-            .setModelPath(path)
-            .setMaxTokens(maxTokensFor(path))
-            .setMaxTopK(64)
-        if (supportsVision) builder.setMaxNumImages(1)
-        return LlmInference.createFromOptions(ctx, builder.build()).also {
-            llm = it
-            loadedPath = path
+        val pref = Settings.get(ctx).llmBackend
+        val tries = if (pref == "cpu") listOf(false) else if (pref == "gpu") listOf(true) else listOf(true, false)
+        var last: Throwable? = null
+        for (gpu in tries) {
+            try {
+                val builder = LlmInference.LlmInferenceOptions.builder()
+                    .setModelPath(path)
+                    .setMaxTokens(maxTokensFor(path))
+                    .setMaxTopK(64)
+                    .setPreferredBackend(if (gpu) LlmInference.Backend.GPU else LlmInference.Backend.CPU)
+                if (supportsVision) builder.setMaxNumImages(1)
+                return LlmInference.createFromOptions(ctx, builder.build()).also {
+                    llm = it
+                    loadedPath = path
+                    backendLabel = if (gpu) "Grafikchip (GPU)" else "Prozessor (CPU)"
+                }
+            } catch (t: Throwable) { last = t }
         }
+        throw IllegalStateException("Modell konnte nicht geladen werden: ${last?.message}")
     }
 
     /** Vorab laden, damit die erste Antwort schneller kommt */
@@ -258,12 +305,14 @@ class LlmEngine private constructor(private val ctx: Context) {
             parts += Content.Text(user)
             val sb = StringBuilder()
             val done = CountDownLatch(1)
+            var firstAt = 0L
             var error: Throwable? = null
             conv.sendMessageAsync(Contents.of(parts), object : MessageCallback {
                 override fun onMessage(message: Message) {
                     if (stopFlag) return
                     val chunk = message.toString()
                     if (chunk.isEmpty()) return
+                    if (firstAt == 0L) firstAt = System.currentTimeMillis()
                     synchronized(sb) { sb.append(chunk) }
                     onPartial?.let { cb -> runCatching { cb(clean(synchronized(sb) { sb.toString() })) } }
                 }
@@ -276,7 +325,12 @@ class LlmEngine private constructor(private val ctx: Context) {
                 if (stopFlag) { runCatching { conv.cancelProcess() }; done.await(2, TimeUnit.SECONDS); break }
                 if (System.currentTimeMillis() - t0 > 180_000) { runCatching { conv.cancelProcess() }; break }
             }
-            val text = clean(synchronized(sb) { sb.toString() })
+            val raw = synchronized(sb) { sb.toString() }
+            if (firstAt > 0) {
+                val sec = (System.currentTimeMillis() - firstAt) / 1000f
+                if (sec > 0.5f && raw.length > 40) lastTokensPerSec = (raw.length / 4f) / sec
+            }
+            val text = clean(raw)
             if (stopFlag) return text.ifBlank { "⏹ Abgebrochen." }
             if (text.isBlank() && error != null) throw IllegalStateException(error?.message ?: "Fehler im Sprachmodell")
             return text

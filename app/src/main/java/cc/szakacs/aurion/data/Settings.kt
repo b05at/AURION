@@ -65,6 +65,26 @@ class Settings private constructor(private val p: SharedPreferences) {
         get() = p.getString("replyStyle", "")!!
         set(v) = p.edit().putString("replyStyle", v).apply()
 
+    /** Hardware fürs Sprachmodell: "auto", "gpu" oder "cpu" */
+    var llmBackend: String
+        get() = p.getString("llmBackend", "auto")!!
+        set(v) = p.edit().putString("llmBackend", v).apply()
+
+    /** Zuletzt funktionierende Ladeart je Modell (gilt bis zum nächsten App-Update) */
+    fun llmPlanFor(path: String): String? {
+        val v = p.getString("llmPlan:" + java.io.File(path).name, null) ?: return null
+        return v.substringAfter('|').takeIf { v.substringBefore('|') == appVersion() }
+    }
+
+    fun setLlmPlanFor(path: String, plan: String) {
+        p.edit().putString("llmPlan:" + java.io.File(path).name, appVersion() + "|" + plan).apply()
+    }
+
+    private fun appVersion(): String = runCatching {
+        val c = appCtx!!
+        c.packageManager.getPackageInfo(c.packageName, 0).longVersionCode.toString()
+    }.getOrDefault("0")
+
     /** Benachrichtigung, wenn eine Antwort im Hintergrund fertig ist */
     var notifyWhenDone: Boolean
         get() = p.getBoolean("notifyDone", true)
@@ -123,9 +143,14 @@ class Settings private constructor(private val p: SharedPreferences) {
 
     companion object {
         @Volatile private var instance: Settings? = null
-        fun get(ctx: Context): Settings = instance ?: synchronized(this) {
-            instance ?: Settings(ctx.applicationContext.getSharedPreferences("aurion", Context.MODE_PRIVATE))
-                .also { instance = it }
+        @Volatile private var appCtx: Context? = null
+
+        fun get(ctx: Context): Settings {
+            if (appCtx == null) appCtx = ctx.applicationContext
+            return instance ?: synchronized(this) {
+                instance ?: Settings(ctx.applicationContext.getSharedPreferences("aurion", Context.MODE_PRIVATE))
+                    .also { instance = it }
+            }
         }
     }
 }

@@ -1316,6 +1316,19 @@ private fun ModelSection() {
         )
     }
 
+    var hw by remember { mutableStateOf(settings.llmBackend) }
+    val tick = LocalResumeTick.current
+    var engineInfo by remember { mutableStateOf<String?>(null) }
+    LaunchedEffect(tick, current, hw) {
+        while (true) {
+            val e = LlmEngine.get(ctx)
+            engineInfo = e.backendLabel?.let { b ->
+                "Läuft auf: $b" + (e.lastTokensPerSec?.let { " · ≈ ${it.toInt()} Tokens/s" } ?: "")
+            }
+            delay(2000)
+        }
+    }
+
     LaunchedEffect(dl?.running) {
         while (dl?.running == true) {
             delay(1000)
@@ -1441,6 +1454,37 @@ private fun ModelSection() {
                     style = MaterialTheme.typography.bodyMedium, color = AurionColors.TextLow, modifier = Modifier.padding(top = 10.dp)
                 )
             }
+            // ---------- Hardware / Grafikbeschleunigung ----------
+            Spacer(Modifier.height(16.dp))
+            Text("Beschleunigung", style = MaterialTheme.typography.titleMedium, color = AurionColors.TextHigh)
+            Row(Modifier.padding(top = 6.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                listOf("auto" to "Automatisch", "gpu" to "Grafikchip", "cpu" to "Prozessor").forEach { (k, label) ->
+                    val sel = hw == k
+                    Text(
+                        label, fontSize = 13.sp,
+                        color = if (sel) Color(0xFF0B1020) else AurionColors.TextHigh,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(14.dp))
+                            .background(if (sel) AurionColors.Cyan else Color(0x262F7BFF))
+                            .clickable {
+                                hw = k; settings.llmBackend = k
+                                // Neu laden mit der gewählten Hardware
+                                LlmEngine.get(ctx).release()
+                                scope.launch { LlmEngine.get(ctx).warmUp() }
+                            }
+                            .padding(horizontal = 12.dp, vertical = 7.dp)
+                    )
+                }
+            }
+            Text(
+                engineInfo ?: "Wird beim ersten Gebrauch geladen …",
+                color = AurionColors.Cyan, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(top = 8.dp)
+            )
+            Text(
+                "Automatisch nutzt den Grafikchip mit halber Genauigkeit (FP16) und Mehrwort-Vorhersage (MTP) und fällt bei Problemen auf den Prozessor zurück.",
+                color = AurionColors.TextLow, fontSize = 12.sp, modifier = Modifier.padding(top = 2.dp)
+            )
+
             Spacer(Modifier.height(16.dp))
             HfModelPicker(installed.map { it.name }.toSet()) { f ->
                 ModelManager.startHfDownload(ctx, f)
