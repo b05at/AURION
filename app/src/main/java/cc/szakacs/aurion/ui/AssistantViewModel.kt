@@ -178,7 +178,7 @@ class AssistantViewModel(app: Application) : AndroidViewModel(app) {
                 ensureDigest()
             }
             var lastEmit = 0L
-            val reply = brain.handle(text, screenProvider(), spoken, attachment = attachmentLabel) { partial ->
+            val reply = brain.handle(text, screenProvider(), spoken, attachment = attachmentLabel, hasSelection = hasContext) { partial ->
                 // Live-Text gebündelt weitergeben – flüssiger und spart Neuaufbauten der Oberfläche
                 val now = android.os.SystemClock.uptimeMillis()
                 if (now - lastEmit < 50) return@handle

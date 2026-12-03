@@ -81,6 +81,8 @@ class Brain(private val ctx: Context) {
     private var partial: ((String) -> Unit)? = null
     private var screenCache: ScreenInput? = null
     private var screenLoaded = false
+    /** Gibt es eine eingekreiste Auswahl / einen Anhang? Nur dann den Bildschirm ungefragt einbeziehen */
+    private var hasSelection = false
 
     private suspend fun screen(): ScreenInput? {
         if (!screenLoaded) {
@@ -117,9 +119,11 @@ class Brain(private val ctx: Context) {
         spoken: Boolean = true,
         conversation: Boolean = false,
         attachment: String? = null,
+        hasSelection: Boolean = false,
         onPartial: ((String) -> Unit)? = null,
     ): Reply {
         this.conversation = conversation
+        this.hasSelection = hasSelection
         screenProvider = screen
         screenLoaded = false
         screenCache = null
@@ -280,10 +284,16 @@ class Brain(private val ctx: Context) {
         }
 
         // --- Freies Gespräch mit dem lokalen LLM (ggf. mit Bildschirm-Kontext) ---
+        // Bildschirm nur laden (Texterkennung, Bild ans Modell), wenn er gemeint ist –
+        // allgemeine Fragen ("wer bist du", Wissen, Smalltalk) bleiben dadurch schnell
         val sc = screenProvider?.let {
-            val selection = screen()?.takeIf { it.isSelection }
-            selection ?: if (wantsScreen(l)) screen() else null
+            when {
+                hasSelection -> screen()
+                wantsScreen(l) -> screen()
+                else -> null
+            }
         }
+        if (sc == null) aboutMe(l, lang)?.let { return it }
         return chat(text, lang, sc)
     }
 
@@ -551,6 +561,22 @@ class Brain(private val ctx: Context) {
     }
 
     // ================= LLM =================
+
+    /** Sofortantworten auf Fragen nach Aurion selbst – ohne Sprachmodell */
+    private fun aboutMe(l: String, lang: String): Reply? {
+        val q = l.trim().trimEnd('?', '!', '.').trim()
+        return when {
+            Regex("^(hallo |hey |hi )?(wer bist du|wie hei(ß|ss)t du|was bist du|who are you|what('s| is) your name|what are you)$").matches(q) ->
+                Reply(t(lang,
+                    "Ich bin Aurion, dein persönlicher Assistent. Ich laufe komplett auf deinem Handy – ohne Cloud.",
+                    "I'm Aurion, your personal assistant. I run entirely on your phone – no cloud."), lang)
+            Regex("^(was kannst du( alles)?( machen| tun)?|wobei kannst du (mir )?helfen|what can you do|how can you help( me)?)$").matches(q) ->
+                Reply(t(lang,
+                    "Ich kann Erinnerungen und Timer stellen, die Einkaufsliste führen, das Wetter ansagen, rechnen und umrechnen, mir Dinge merken, anrufen und WhatsApp schreiben, Bilder, Dokumente und deinen Bildschirm erklären – und einfach mit dir reden.",
+                    "I can set reminders and timers, manage your shopping list, tell you the weather, calculate and convert, remember things, call and send WhatsApp messages, explain images, documents and your screen – and simply chat with you."), lang)
+            else -> null
+        }
+    }
 
     private fun wantsScreen(l: String) = Regex(
         "bildschirm|screen|was ist das|was sind das|was steht (da|hier)|was siehst|was sehe ich|wer ist das|was bedeutet das|" +
