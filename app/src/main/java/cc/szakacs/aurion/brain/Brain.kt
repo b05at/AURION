@@ -98,6 +98,8 @@ class Brain(private val ctx: Context) {
     private sealed class Pending {
         data class ReminderTime(val text: String) : Pending()
         data class ReminderText(val time: LocalDateTime) : Pending()
+        /** Vorschlag vom Bildschirm – erst nach Bestätigung verwenden */
+        data class ReminderConfirm(val time: LocalDateTime?, val suggestion: String) : Pending()
         object ShoppingItems : Pending()
         data class TimerDuration(val label: String?) : Pending()
         data class WhatsAppText(val name: String, val number: String) : Pending()
@@ -168,6 +170,21 @@ class Brain(private val ctx: Context) {
                     if (r.dateTime != null) return createReminder(p.text, r.dateTime, lang)
                 }
                 is Pending.ReminderText -> return createReminder(cleanReminderText(text), p.time, lang)
+                is Pending.ReminderConfirm -> {
+                    val yes = Regex("^(ja|jo|jawohl|genau|passt|ok(ay)?|gerne|bitte|richtig|yes|yeah|yep|sure|correct)\\b").containsMatchIn(l)
+                    val no = Regex("^(nein|nö|na|no|nope|falsch|wrong)\\b").containsMatchIn(l)
+                    val what = when {
+                        yes -> p.suggestion
+                        no -> {
+                            if (p.time != null) pending = Pending.ReminderText(p.time)
+                            return Reply(t(lang, "Woran soll ich dich dann erinnern?", "What should I remind you about then?"), lang)
+                        }
+                        else -> cleanReminderText(text)   // eigener Text als Antwort
+                    }
+                    if (p.time != null) return createReminder(what, p.time, lang)
+                    pending = Pending.ReminderTime(what)
+                    return Reply(t(lang, "Wann soll ich dich an „$what“ erinnern?", "When should I remind you to $what?"), lang)
+                }
                 Pending.ShoppingItems -> return addShopping(parseItems(text), lang)
                 is Pending.WhatsAppText -> return confirmWhatsApp(p.name, p.number, cleanMessage(text), lang)
                 is Pending.WhatsAppConfirm -> Unit
@@ -306,10 +323,19 @@ class Brain(private val ctx: Context) {
     private suspend fun reminderIntent(text: String, lang: String): Reply {
         val parsed = TimeParser.parse(text)
         var body = cleanReminderText(parsed.rest)
-        if (body.isBlank() || Regex("^(daran|das|dies|this|that|it)$", RegexOption.IGNORE_CASE).matches(body)) {
-            body = screen()?.let { sc ->
+        // "Erinnere mich daran" -> Bildschirminhalt nur vorschlagen, nie ungefragt als Titel übernehmen
+        if (Regex("^(daran|das|dies|this|that|it)$", RegexOption.IGNORE_CASE).matches(body)) {
+            val suggestion = if (screenProvider != null) screen()?.let { sc ->
                 sc.text.lines().map { it.trim() }.firstOrNull { it.length > 2 }?.take(80) ?: sc.labels.firstOrNull()
-            } ?: body.takeUnless { Regex("^(daran|das|dies|this|that|it)$", RegexOption.IGNORE_CASE).matches(it) }.orEmpty()
+            } else null
+            if (suggestion != null) {
+                pending = Pending.ReminderConfirm(parsed.dateTime, suggestion)
+                return Reply(
+                    t(lang, "Soll ich dich an „$suggestion“ erinnern? Sag Ja – oder nenn mir einen anderen Text.",
+                        "Should I remind you about “$suggestion”? Say yes – or tell me a different text."), lang
+                )
+            }
+            body = ""
         }
         if (parsed.dateTime != null) {
             if (body.isBlank()) {
