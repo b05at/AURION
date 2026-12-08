@@ -43,6 +43,8 @@ import androidx.compose.material.icons.rounded.AddComment
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.History
+import androidx.compose.material.icons.rounded.PushPin
+import androidx.compose.material.icons.outlined.PushPin
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Share
@@ -586,7 +588,42 @@ private fun HistorySheet(vm: AssistantViewModel, onDismiss: () -> Unit) {
         containerColor = AurionColors.SurfaceHigh,
     ) {
         Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 24.dp)) {
-            Text("Verlauf", style = MaterialTheme.typography.titleLarge, color = AurionColors.TextHigh)
+            var confirmClean by remember { mutableStateOf(false) }
+            val unpinned = convs.count { !it.pinned }
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text("Verlauf", style = MaterialTheme.typography.titleLarge, color = AurionColors.TextHigh, modifier = Modifier.weight(1f))
+                if (unpinned > 0) {
+                    Text(
+                        "Nicht angepinnte löschen", color = AurionColors.Amber, fontSize = 13.sp,
+                        modifier = Modifier.clip(RoundedCornerShape(12.dp)).clickable { confirmClean = true }.padding(horizontal = 10.dp, vertical = 6.dp)
+                    )
+                }
+            }
+            if (confirmClean) {
+                androidx.compose.material3.AlertDialog(
+                    onDismissRequest = { confirmClean = false },
+                    title = { Text("Gespräche löschen?") },
+                    text = {
+                        Text(
+                            "$unpinned nicht angepinnte" + (if (unpinned == 1) "s Gespräch wird" else " Gespräche werden") +
+                                " gelöscht. Angepinnte (📌) und das aktuelle Gespräch bleiben erhalten."
+                        )
+                    },
+                    confirmButton = {
+                        androidx.compose.material3.TextButton(onClick = {
+                            val n = store.deleteUnpinned()
+                            confirmClean = false
+                            android.widget.Toast.makeText(ctx, "$n gelöscht", android.widget.Toast.LENGTH_SHORT).show()
+                        }) { Text("Löschen", color = AurionColors.Amber) }
+                    },
+                    dismissButton = { androidx.compose.material3.TextButton(onClick = { confirmClean = false }) { Text("Abbrechen") } },
+                    containerColor = AurionColors.SurfaceHigh,
+                )
+            }
+            Text(
+                "Tippe auf 📌, um ein Gespräch anzupinnen – es bleibt oben und wird beim Aufräumen nicht gelöscht.",
+                color = AurionColors.TextLow, fontSize = 12.sp, modifier = Modifier.padding(top = 2.dp)
+            )
             Spacer(Modifier.height(10.dp))
             OutlinedTextField(
                 value = query, onValueChange = { query = it },
@@ -599,9 +636,9 @@ private fun HistorySheet(vm: AssistantViewModel, onDismiss: () -> Unit) {
             )
             Spacer(Modifier.height(8.dp))
             val q = query.trim().lowercase()
-            val shown = if (q.isEmpty()) convs else convs.filter { c ->
+            val shown = (if (q.isEmpty()) convs else convs.filter { c ->
                 c.title.lowercase().contains(q) || c.messages.any { it.text.lowercase().contains(q) }
-            }
+            }).sortedWith(compareByDescending<cc.szakacs.aurion.data.Conversation> { it.pinned }.thenByDescending { it.updated })
             if (shown.isEmpty()) {
                 Text(
                     if (convs.isEmpty()) "Noch keine früheren Gespräche. Mit „Neuer Chat“ oder beim nächsten App-Start landet das aktuelle Gespräch hier."
@@ -625,6 +662,13 @@ private fun HistorySheet(vm: AssistantViewModel, onDismiss: () -> Unit) {
                             Text(
                                 fmt.format(java.util.Date(c.updated)) + (if (preview.isNotBlank()) " · $preview" else ""),
                                 color = AurionColors.TextLow, fontSize = 12.sp, maxLines = 1
+                            )
+                        }
+                        IconButton(onClick = { store.togglePin(c.id) }) {
+                            Icon(
+                                if (c.pinned) Icons.Rounded.PushPin else Icons.Outlined.PushPin,
+                                if (c.pinned) "Lösen" else "Anpinnen",
+                                tint = if (c.pinned) AurionColors.Cyan else AurionColors.TextLow
                             )
                         }
                         IconButton(onClick = { store.deleteConversation(c.id) }) {

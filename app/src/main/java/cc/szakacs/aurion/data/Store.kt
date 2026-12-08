@@ -68,8 +68,10 @@ data class Conversation(
     val title: String,
     val updated: Long,
     val messages: List<ChatMessage>,
+    /** Angepinnt: bleibt oben und wird beim Aufräumen nicht gelöscht */
+    val pinned: Boolean = false,
 ) {
-    fun toJson() = JSONObject().put("id", id).put("title", title).put("updated", updated)
+    fun toJson() = JSONObject().put("id", id).put("title", title).put("updated", updated).put("pin", pinned)
         .put("m", JSONArray().apply { messages.forEach { put(it.toJson()) } })
 
     companion object {
@@ -77,7 +79,8 @@ data class Conversation(
             val a = o.optJSONArray("m") ?: JSONArray()
             return Conversation(
                 o.getString("id"), o.optString("title"), o.optLong("updated"),
-                (0 until a.length()).mapNotNull { i -> runCatching { ChatMessage.fromJson(a.getJSONObject(i)) }.getOrNull() }
+                (0 until a.length()).mapNotNull { i -> runCatching { ChatMessage.fromJson(a.getJSONObject(i)) }.getOrNull() },
+                o.optBoolean("pin", false)
             )
         }
     }
@@ -214,8 +217,12 @@ class Store private constructor(private val dir: File) {
         val msgs = _chat.value
         val first = msgs.firstOrNull { it.fromUser } ?: return
         val title = first.text.replace(Regex("\\s+"), " ").trim().let { if (it.length > 60) it.take(57).trimEnd() + " …" else it }
-        val conv = Conversation(chatId, title, msgs.last().time, msgs)
-        _conversations.value = (listOf(conv) + _conversations.value.filterNot { it.id == chatId }).take(60)
+        val wasPinned = _conversations.value.firstOrNull { it.id == chatId }?.pinned == true
+        val conv = Conversation(chatId, title, msgs.last().time, msgs, wasPinned)
+        val others = _conversations.value.filterNot { it.id == chatId }
+        // Angepinnte werden nie durch das Limit verdrängt
+        val all = listOf(conv) + others
+        _conversations.value = all.filter { it.pinned } + all.filterNot { it.pinned }.take(60)
         saveList(conversationsFile, _conversations.value) { it.toJson() }
     }
 
@@ -245,6 +252,22 @@ class Store private constructor(private val dir: File) {
     fun deleteConversation(id: String) {
         _conversations.value = _conversations.value.filterNot { it.id == id }
         saveList(conversationsFile, _conversations.value) { it.toJson() }
+    }
+
+    /** Anpinnen / Lösen */
+    @Synchronized
+    fun togglePin(id: String) {
+        _conversations.value = _conversations.value.map { if (it.id == id) it.copy(pinned = !it.pinned) else it }
+        saveList(conversationsFile, _conversations.value) { it.toJson() }
+    }
+
+    /** Alle nicht angepinnten Gespräche aus dem Verlauf löschen; gibt die Anzahl zurück */
+    @Synchronized
+    fun deleteUnpinned(): Int {
+        val before = _conversations.value.size
+        _conversations.value = _conversations.value.filter { it.pinned }
+        saveList(conversationsFile, _conversations.value) { it.toJson() }
+        return before - _conversations.value.size
     }
 
     @Synchronized
