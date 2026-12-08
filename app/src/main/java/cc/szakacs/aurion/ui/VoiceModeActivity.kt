@@ -142,7 +142,7 @@ class VoiceModeViewModel(app: Application) : AndroidViewModel(app) {
                 }
             }
             if (turn != myTurn) return@launch
-            val full = plain(reply.text)
+            val full = plain(reply.speech ?: reply.text)
             up { it.copy(aurion = full) }
             startSpeaking(reply.lang.ifBlank { lang })
             if (spokenUpTo < full.length) speaker.say(full.substring(spokenUpTo.coerceAtMost(full.length)).trim())
@@ -175,6 +175,9 @@ class VoiceModeViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     private fun plain(s: String) = s
+        .replace(Regex("\\n+\\*\\*(Quellen|Sources)\\*\\*[\\s\\S]*$"), "")
+        .replace(Regex("\\[([^\\]]+)\\]\\((https?://[^)]+)\\)"), "$1")
+        .replace(Regex("\\s*\\[\\d+(,\\s*\\d+)*\\]"), "")
         .replace(Regex("```[\\s\\S]*?```"), " ")
         .replace(Regex("[*_`#>]+"), "")
         .replace(Regex("^\\s*[-•]\\s+", RegexOption.MULTILINE), "")

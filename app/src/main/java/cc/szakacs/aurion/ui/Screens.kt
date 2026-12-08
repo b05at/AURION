@@ -731,6 +731,11 @@ private fun InstructionsSection() {
         )
         Spacer(Modifier.height(6.dp))
         ToggleRow("Benachrichtigen, wenn eine Antwort im Hintergrund fertig ist", settings.notifyWhenDone) { settings.notifyWhenDone = it }
+        ToggleRow("Bei Fragen nach Aktuellem automatisch im Web suchen", settings.webAuto) { settings.webAuto = it }
+        Text(
+            "Gesucht wird anonym über DuckDuckGo (Rückfall: Wikipedia); die Antwort schreibt das Modell auf dem Handy. Ausdrücklich geht es immer: „Such nach …“.",
+            color = AurionColors.TextLow, fontSize = 12.sp
+        )
     }
 }
 

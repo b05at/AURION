@@ -194,7 +194,7 @@ class AurionMediaService : MediaBrowserServiceCompat() {
             session.setPlaybackState(state(PlaybackStateCompat.STATE_BUFFERING))
             val reply = runCatching { Brain.get(this@AurionMediaService).handle(question, spoken = true) }.getOrNull()
             if (!isActive) return@launch
-            say(question, reply?.text ?: "Das hat leider nicht geklappt.", reply?.lang ?: "de")
+            say(question, reply?.speech ?: reply?.text ?: "Das hat leider nicht geklappt.", reply?.lang ?: "de")
         }
     }
 

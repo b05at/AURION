@@ -196,7 +196,7 @@ class AssistantViewModel(app: Application) : AndroidViewModel(app) {
             )
             if (spoken && settings.speakReplies) {
                 _state.value = _state.value.copy(orb = OrbState.SPEAKING)
-                speaker.speak(plain(reply.text), reply.lang, done = {
+                speaker.speak(plain(reply.speech ?: reply.text), reply.lang, done = {
                     viewModelScope.launch {
                         _state.value = _state.value.copy(orb = OrbState.IDLE)
                         // Bei Rückfragen direkt wieder zuhören
@@ -212,6 +212,9 @@ class AssistantViewModel(app: Application) : AndroidViewModel(app) {
 
     /** Markdown für die Sprachausgabe entfernen */
     private fun plain(s: String) = s
+        .replace(Regex("\\n+\\*\\*(Quellen|Sources)\\*\\*[\\s\\S]*$"), "")
+        .replace(Regex("\\[([^\\]]+)\\]\\((https?://[^)]+)\\)"), "$1")
+        .replace(Regex("\\s*\\[\\d+(,\\s*\\d+)*\\]"), "")
         .replace(Regex("```[\\s\\S]*?```"), " ")
         .replace(Regex("[*_`#>]+"), "")
         .replace(Regex("^\\s*[-•]\\s+", RegexOption.MULTILINE), "")

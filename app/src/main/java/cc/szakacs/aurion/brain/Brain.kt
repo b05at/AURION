@@ -53,6 +53,8 @@ data class Reply(
     val msgTo: String? = null,
     val msgText: String? = null,
     val msgSent: Boolean = false,
+    /** Vorzulesender Text, falls abweichend (z. B. ohne Quellenliste) */
+    val speech: String? = null,
 )
 
 data class ShoppingView(
@@ -294,6 +296,8 @@ class Brain(private val ctx: Context) {
             }
         }
         if (sc == null) aboutMe(l, lang)?.let { return it }
+        // Aktuelle Fragen (News, Preise, Ergebnisse, "wer ist der aktuelle …") automatisch im Web nachschlagen
+        if (sc == null && settings.webAuto && needsWeb(l)) return webAnswer(text, lang)
         return chat(text, lang, sc)
     }
 
@@ -562,6 +566,67 @@ class Brain(private val ctx: Context) {
 
     // ================= LLM =================
 
+    // ================= Websuche =================
+
+    /** Ausdrücklicher Suchbefehl -> Suchbegriff */
+    private fun webQuery(l: String, original: String): String? {
+        if (Regex("einkaufsliste|erinnerung|shopping list|reminder").containsMatchIn(l)) return null
+        val m = Regex(
+            "^(bitte\\s+)?(such\\w*|google\\w*|recherchier\\w*|schau\\w*\\s+(mal\\s+)?nach|search|look up|find)\\s+" +
+                "(mal\\s+)?(bitte\\s+)?(im (web|internet|netz)\\s+|online\\s+|the web\\s+|on the (web|internet)\\s+)?(nach\\s+|for\\s+|über\\s+|was\\s+)?(.+?)\\s*(im (web|internet|netz)|online|on the (web|internet))?[?.!]*$"
+        ).find(l) ?: Regex("^(was sagt das internet|websuche|web search)[:,]?\\s+(zu\\s+|über\\s+|for\\s+)?(.+?)[?.!]*$").find(l)?.let { mm ->
+            return mm.groupValues[3].trim().ifBlank { null }
+        } ?: return null
+        val q = m.groupValues[9].trim()
+        // "schau nach ob es regnet" ist Wetter, nicht Web
+        if (q.isBlank() || Regex("^(ob es regnet|dem wetter|wetter)").containsMatchIn(q)) return null
+        // Groß-/Kleinschreibung aus dem Original übernehmen, wenn möglich
+        val i = original.lowercase().indexOf(q)
+        return if (i >= 0) original.substring(i, i + q.length) else q
+    }
+
+    /** Braucht die Frage aktuelles Wissen aus dem Internet? */
+    private fun needsWeb(l: String): Boolean = Regex(
+        "\\b(aktuell\\w*|neueste\\w*|neuste\\w*|news|nachrichten|schlagzeilen|derzeit\\w*|momentan\\w*|zurzeit|diese woche|dieses jahr|letzte woche|gestern)\\b|" +
+            "\\b(20[2-3]\\d)\\b|wie viel kostet|was kostet|\\bpreis\\b|\\bkurs\\b|aktienkurs|bitcoin|" +
+            "spielstand|endstand|wer hat (gestern |heute )?gewonnen|wie (hat|ist) .* (gespielt|ausgegangen)|tabelle der|" +
+            "öffnungszeiten|hat .* (heute )?(offen|geöffnet)|wann (spielt|beginnt|startet|erscheint|kommt .* raus)|" +
+            "wer ist (der|die|das) (aktuelle|derzeitige|neue|jetzige)|wer regiert|" +
+            "\\b(latest|current|currently|news|headlines|this week|this year|yesterday|price of|how much (is|does)|stock price|score|who won|opening hours|release date)\\b"
+    ).containsMatchIn(l)
+
+    /** Sucht im Web und lässt das lokale Modell mit Quellen antworten */
+    private suspend fun webAnswer(query: String, lang: String): Reply {
+        partial?.invoke(t(lang, "🔎 Suche im Internet …", "🔎 Searching the web …"))
+        val hits = WebSearch.search(query, lang)
+        if (hits.isEmpty()) {
+            return Reply(t(lang, "Ich konnte gerade nicht im Internet suchen – bist du online?", "I couldn't search the web right now – are you online?"), lang)
+        }
+        val sources = hits.take(4).mapIndexed { i, h -> "[${i + 1}] [${h.title.take(70)}](${h.url}) · ${h.host}" }
+        val sourceBlock = t(lang, "\n\n**Quellen**\n", "\n\n**Sources**\n") + sources.joinToString("\n")
+        if (!llm.isAvailable) {
+            val body = hits.take(4).mapIndexed { i, h -> "**${i + 1}. ${h.title}**\n${h.snippet}" }.joinToString("\n\n")
+            return Reply(body + sourceBlock, lang, speech = hits.first().snippet.ifBlank { hits.first().title })
+        }
+        partial?.invoke(t(lang, "📖 Lese ${hits.take(2).joinToString(" und ") { it.host }} …", "📖 Reading ${hits.take(2).joinToString(" and ") { it.host }} …"))
+        val today = java.time.LocalDate.now().format(java.time.format.DateTimeFormatter.ofPattern("d. MMMM yyyy", if (lang == "en") java.util.Locale.ENGLISH else java.util.Locale.GERMAN))
+        val ctx = StringBuilder()
+        hits.take(4).forEachIndexed { i, h ->
+            ctx.append("\n[${i + 1}] ${h.title} (${h.host})\n")
+            if (h.snippet.isNotBlank()) ctx.append(h.snippet).append('\n')
+            h.page?.let { p -> ctx.append(t(lang, "Auszug: ", "Excerpt: ")).append(excerpt(p, query, if (i == 0) 1800 else 1000)).append('\n') }
+        }
+        val system = systemPrompt(lang) + "\n\n" + t(lang,
+            "Heute ist der $today. Du hast gerade im Internet gesucht. Beantworte die Frage ausschließlich anhand der folgenden Suchergebnisse. " +
+                "Gib Quellen als [1], [2] direkt im Satz an. Wenn die Ergebnisse die Frage nicht klar beantworten, sag das ehrlich. Erfinde nichts.\n\nSuchergebnisse:",
+            "Today is $today. You just searched the web. Answer the question using only the search results below. " +
+                "Cite sources as [1], [2] inline. If the results don't clearly answer the question, say so honestly. Don't make anything up.\n\nSearch results:"
+        ) + ctx.toString().take(5500)
+        val answer = llm.chat(system, emptyList(), query, temperature = 0.3f, onPartial = partial)
+        val speech = answer.replace(Regex("\\s*\\[\\d+(,\\s*\\d+)*\\]"), "")
+        return Reply(answer + sourceBlock, lang, speech = speech)
+    }
+
     /** Sofortantworten auf Fragen nach Aurion selbst – ohne Sprachmodell */
     private fun aboutMe(l: String, lang: String): Reply? {
         val q = l.trim().trimEnd('?', '!', '.').trim()
@@ -730,15 +795,17 @@ class Brain(private val ctx: Context) {
             device.calendarEvent(title.ifBlank { "Termin" }, start)
             return Reply(t(lang, "Ich habe den Termin im Kalender vorbereitet – bitte noch speichern.", "I've prepared the event in your calendar – just save it."), lang)
         }
-        // Web-Suche (ausdrücklich gewünscht)
-        Regex("^(such\\w*|google|search)\\s+(im (web|internet|netz)\\s+)?(nach\\s+|for\\s+|the web for\\s+)?(.+)$").find(l)?.let { m ->
-            if (Regex("^(such|google|search)").containsMatchIn(l) && !Regex("einkaufsliste|erinnerung").containsMatchIn(l)) {
-                val q = m.groupValues[5].trim()
-                if (q == "das" || q == "this") {
-                    screen()?.let { sc -> device.webSearch(sc.text.lines().firstOrNull { it.isNotBlank() } ?: sc.labels.joinToString(" ")) }
-                } else device.webSearch(q)
-                return Reply(t(lang, "Ich öffne die Suche.", "Opening search."), lang)
+        // Web-Suche (ausdrücklich gewünscht): Aurion sucht selbst und antwortet mit Quellen
+        webQuery(l, text)?.let { q0 ->
+            var q = q0
+            if (q == "das" || q == "dies" || q == "this") {
+                q = screen()?.let { sc -> sc.text.lines().firstOrNull { it.isNotBlank() } ?: sc.labels.joinToString(" ") } ?: q
             }
+            if (Regex("im browser|in chrome|in the browser").containsMatchIn(l)) {
+                device.webSearch(q.replace(Regex("\\s*(im browser|in chrome|in the browser)\\s*"), " ").trim())
+                return Reply(t(lang, "Ich öffne die Suche im Browser.", "Opening the search in your browser."), lang)
+            }
+            return webAnswer(q, lang)
         }
         // App öffnen
         Regex("^(öffne|starte|start|open|launch|geh zu|go to)\\s+(die\\s+|the\\s+)?(app\\s+)?(.+?)(\\s+app)?$").find(l)?.let { m ->
