@@ -121,8 +121,10 @@ object Reminders {
         val n = NotificationCompat.Builder(ctx, if (silent) CHANNEL_SILENT_ID else CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_stat_aurion)
             .setColor(0xFF2F7BFF.toInt())
-            .setContentTitle(r.text)
-            .setContentText(if (en) "Reminder · $time" else "Erinnerung · $time")
+            // Titel nur "Erinnerung", der Inhalt steht einmal im Text – nichts doppelt
+            .setContentTitle(if (en) "Reminder" else "Erinnerung")
+            .setSubText(time)
+            .setContentText(r.text)
             .setStyle(NotificationCompat.BigTextStyle().bigText(r.text))
             .setCategory(NotificationCompat.CATEGORY_REMINDER)
             .setPriority(if (silent) NotificationCompat.PRIORITY_LOW else NotificationCompat.PRIORITY_HIGH)
