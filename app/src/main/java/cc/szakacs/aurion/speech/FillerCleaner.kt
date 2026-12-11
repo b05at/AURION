@@ -7,9 +7,11 @@ package cc.szakacs.aurion.speech
  */
 object FillerCleaner {
     // Laute: äh, ähm, äähm, öhm, ehm, hm, hmm, mhm, uh, uhm, um, erm
-    private val sounds = Regex(
-        "(?iu)(^|[\\s,;:(])(ä+h+m*|ö+h+m*|e+h+m+|h+m+|m+h+m+|u+h+m*|u+m+|e+r+m+)(?=[\\s,.;:!?)…-]|$)[,.…]?"
-    )
+    // Achtung: deutsches "um" ist ein echtes Wort – nur "umm"/"uhm" gelten als Füllwort
+    private const val F = "(?:ä+h+m*|ö+h+m*|e+h+m+|h+m+|m+h+m+|u+h+m*|u+m{2,}|e+r+m+)"
+    private val sounds = Regex("(?iu)(^|[\\s,;:(])$F(?=[\\s,.;:!?)…-]|$),?")
+    // ", ähm," mitten im Satz -> einfach weg
+    private val between = Regex("(?iu),\\s*$F\\s*,\\s*")
     // Floskeln, die keinen Inhalt tragen
     private val phrases = Regex(
         "(?iu)(^|[\\s,])(sozusagen|quasi|weißt du|weisst du|you know)(?=[\\s,.;:!?]|$),?"
@@ -20,6 +22,7 @@ object FillerCleaner {
     fun clean(input: String): String {
         if (input.isBlank()) return input
         var s = input
+        s = between.replace(s, " ")
         repeat(2) {   // zweimal, damit "äh, ähm" vollständig verschwindet
             s = sounds.replace(s) { m -> m.groupValues[1].let { if (it.isBlank()) it else if (it == "(") it else " " } }
         }
@@ -30,7 +33,8 @@ object FillerCleaner {
             .replace(Regex(",\\s*,+"), ",")
             .replace(Regex(",\\s*([.!?])"), "$1")
             .replace(Regex("([.!?])\\s*,"), "$1")
-            .replace(Regex("(?m)^[\\s,;:]+"), "")
+            .replace(Regex("(?m)^[\\s,;:.]+"), "")
+            .replace(Regex(",\\s*$"), ".")
             .replace(Regex("[ \\t]{2,}"), " ")
             .trim()
         // Satzanfänge groß
