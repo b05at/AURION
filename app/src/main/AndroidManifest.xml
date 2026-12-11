@@ -188,6 +188,16 @@
         <meta-data
             android:name="com.google.android.gms.car.application"
             android:resource="@xml/automotive_app_desc" />
+        <!-- Wear OS: Befehle von der Uhr -->
+        <service
+            android:name=".wear.PhoneWearService"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="com.google.android.gms.wearable.MESSAGE_RECEIVED" />
+                <data android:scheme="wear" android:host="*" android:pathPrefix="/aurion" />
+            </intent-filter>
+        </service>
+
         <!-- Als Medien-App: wird mit "Unbekannte Quellen" auch ohne Play Store angezeigt -->
         <service
             android:name=".car.AurionMediaService"

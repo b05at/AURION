@@ -33,7 +33,7 @@ object Updater {
             var url: String? = null
             for (i in 0 until assets.length()) {
                 val a = assets.getJSONObject(i)
-                if (a.getString("name").endsWith(".apk")) url = a.getString("browser_download_url")
+                a.getString("name").let { n -> if (n.endsWith(".apk") && n.startsWith("Aurion-")) url = a.getString("browser_download_url") }
             }
             if (url == null || code <= BuildConfig.VERSION_CODE) null
             else UpdateInfo(code, tag.removePrefix("v"), url)

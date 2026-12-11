@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="aurion_black">#FF05070D</color>
+    <style name="Theme.AurionWear" parent="@android:style/Theme.DeviceDefault">
+        <item name="android:windowBackground">@color/aurion_black</item>
+    </style>
+</resources>

@@ -14,3 +14,4 @@ dependencyResolutionManagement {
 }
 rootProject.name = "Aurion"
 include(":app")
+include(":wear")

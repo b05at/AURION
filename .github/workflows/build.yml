@@ -32,7 +32,7 @@ jobs:
         run: |
           chmod +x gradlew
           set -o pipefail
-          ./gradlew --no-daemon assembleRelease 2>&1 | tee build.log
+          ./gradlew --no-daemon :app:assembleRelease :wear:assembleRelease 2>&1 | tee build.log
 
       - name: Report compile errors
         if: failure()
@@ -42,7 +42,9 @@ jobs:
           done
 
       - name: Rename APK
-        run: cp app/build/outputs/apk/release/app-release.apk Aurion-1.0.${{ github.run_number }}.apk
+        run: |
+          cp app/build/outputs/apk/release/app-release.apk Aurion-1.0.${{ github.run_number }}.apk
+          cp wear/build/outputs/apk/release/wear-release.apk AurionWear-1.0.${{ github.run_number }}.apk
 
       - name: Release
         uses: softprops/action-gh-release@v2
@@ -50,5 +52,7 @@ jobs:
           tag_name: v1.0.${{ github.run_number }}
           name: Aurion 1.0.${{ github.run_number }}
           body: Automatischer Build von ${{ github.sha }}
-          files: Aurion-1.0.${{ github.run_number }}.apk
+          files: |
+            Aurion-1.0.${{ github.run_number }}.apk
+            AurionWear-1.0.${{ github.run_number }}.apk
           make_latest: true

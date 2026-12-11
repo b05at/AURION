@@ -11,5 +11,7 @@ class AurionApp : Application() {
         Reminders.restoreAll(this)
         // Laufende Timer nach Neustart/Update wiederherstellen
         cc.szakacs.aurion.timers.Timers.restore(this)
+        // Offene Erinnerungen an die Uhr übertragen (Wear OS)
+        cc.szakacs.aurion.wear.WearSync.start(this)
     }
 }

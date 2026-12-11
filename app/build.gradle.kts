@@ -95,4 +95,6 @@ dependencies {
 
     // Android Auto (Car App Library)
     implementation("androidx.media:media:1.7.0")
+    // Wear OS: Erinnerungen zur Uhr synchronisieren
+    implementation("com.google.android.gms:play-services-wearable:19.0.0")
 }
