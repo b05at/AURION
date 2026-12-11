@@ -94,7 +94,8 @@ class DictationViewModel(app: Application) : AndroidViewModel(app) {
             override fun onLevel(level: Float) = update { it.copy(level = level) }
             override fun onPartial(text: String) = update { it.copy(partial = text) }
             override fun onFinal(text: String) {
-                val t = if (cc.szakacs.aurion.data.Settings.get(ctx).dictCleanup) cc.szakacs.aurion.speech.FillerCleaner.clean(text) else text
+                val t = cc.szakacs.aurion.speech.Vocabulary.apply(ctx,
+                    if (cc.szakacs.aurion.data.Settings.get(ctx).dictCleanup) cc.szakacs.aurion.speech.FillerCleaner.clean(text) else text)
                 update { it.copy(text = join(it.text, t), partial = "") }
                 restartLive()
             }
@@ -168,7 +169,8 @@ class DictationViewModel(app: Application) : AndroidViewModel(app) {
                     update { it.copy(busy = "Transkribiere … ${(p * 100).toInt()} %", text = join(before, sofar)) }
                 }
                 // Füllwörter aufräumen (abschaltbar); nicht automatisch speichern – nur über den "Speichern"-Knopf
-                val final = if (cc.szakacs.aurion.data.Settings.get(ctx).dictCleanup) cc.szakacs.aurion.speech.FillerCleaner.clean(text) else text
+                val final = cc.szakacs.aurion.speech.Vocabulary.apply(ctx,
+                    if (cc.szakacs.aurion.data.Settings.get(ctx).dictCleanup) cc.szakacs.aurion.speech.FillerCleaner.clean(text) else text)
                 update { it.copy(text = join(before, final), busy = null, source = source) }
             } catch (e: Exception) {
                 update { it.copy(busy = null, error = "Transkription fehlgeschlagen: ${e.message}") }

@@ -1319,6 +1319,20 @@ private fun ImeSection() {
         Spacer(Modifier.height(6.dp))
         ToggleRow("Füllwörter entfernen (äh, ähm, Wiederholungen)", settings.dictCleanup) { settings.dictCleanup = it }
         ToggleRow("Nach dem Einfügen zurück zu Gboard", settings.imeAutoReturn) { settings.imeAutoReturn = it }
+        var vocab by remember { mutableStateOf(settings.dictVocabulary) }
+        OutlinedTextField(
+            value = vocab, onValueChange = { vocab = it; settings.dictVocabulary = it },
+            modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
+            label = { Text("Eigenes Wörterbuch") },
+            placeholder = { Text("Homeless System => Home Assistant\nZikbitto MQTT => zigbee2mqtt") },
+            minLines = 3, maxLines = 8,
+            shape = RoundedCornerShape(14.dp),
+            colors = fieldColors()
+        )
+        Text(
+            "Eine Zeile pro Korrektur: „falsch => richtig“. Gilt für die Diktat-Tastatur und das Diktat im Chat.",
+            color = AurionColors.TextLow, fontSize = 12.sp
+        )
         Text(
             "Aurion hört nach 2 Sekunden Stille von selbst auf. Alles bleibt auf dem Handy. Gboards eigene Mikrofon-Taste lässt sich nicht umleiten – dafür ist der Tastatur-Wechsel da.",
             color = AurionColors.TextLow, fontSize = 12.sp, modifier = Modifier.padding(top = 4.dp)
@@ -1505,7 +1519,7 @@ private fun WhisperSection() {
     val packStates by Packs.states.collectAsState()
     GlassCard(Modifier.fillMaxWidth()) {
         Text(
-            "Whisper transkribiert Diktate und Sprachnachrichten sehr genau – komplett offline, in Deutsch, Englisch und vielen weiteren Sprachen. Ohne Whisper nutzt das Diktat die Live-Erkennung von Android.",
+            "Transkribiert Diktate und Sprachnachrichten – komplett offline. Am genauesten für Deutsch ist Parakeet v3; Aurion nimmt automatisch das beste installierte Modell. Ohne Modell nutzt das Diktat die Live-Erkennung von Android.",
             style = MaterialTheme.typography.bodyMedium, color = AurionColors.TextMid
         )
         Packs.whisper.forEach { p ->

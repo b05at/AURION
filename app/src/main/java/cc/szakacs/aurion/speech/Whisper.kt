@@ -13,6 +13,7 @@ import com.k2fsa.sherpa.onnx.OfflineModelConfig
 import com.k2fsa.sherpa.onnx.OfflineRecognizer
 import com.k2fsa.sherpa.onnx.OfflineRecognizerConfig
 import com.k2fsa.sherpa.onnx.OfflineWhisperModelConfig
+import com.k2fsa.sherpa.onnx.OfflineTransducerModelConfig
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -54,6 +55,21 @@ object WhisperEngine {
         val enc = files.firstOrNull { it.name.endsWith("encoder.int8.onnx") } ?: throw IllegalStateException("Whisper-Modell unvollständig")
         val dec = files.firstOrNull { it.name.endsWith("decoder.int8.onnx") } ?: throw IllegalStateException("Whisper-Modell unvollständig")
         val tokens = files.firstOrNull { it.name.endsWith("tokens.txt") } ?: throw IllegalStateException("Whisper-Modell unvollständig")
+        if (packId.contains("parakeet")) {
+            // NVIDIA Parakeet TDT v3: Transducer, erkennt die Sprache selbst (25 europäische Sprachen)
+            val joiner = files.firstOrNull { it.name.endsWith("joiner.int8.onnx") } ?: throw IllegalStateException("Parakeet-Modell unvollständig")
+            val cfg = OfflineRecognizerConfig(
+                modelConfig = OfflineModelConfig(
+                    transducer = OfflineTransducerModelConfig(encoder = enc.absolutePath, decoder = dec.absolutePath, joiner = joiner.absolutePath),
+                    tokens = tokens.absolutePath,
+                    numThreads = 4,
+                    debug = false,
+                    provider = "cpu",
+                    modelType = "nemo_transducer",
+                ),
+            )
+            return OfflineRecognizer(null, cfg).also { rec = it; key = k }
+        }
         val config = OfflineRecognizerConfig(
             modelConfig = OfflineModelConfig(
                 whisper = OfflineWhisperModelConfig(

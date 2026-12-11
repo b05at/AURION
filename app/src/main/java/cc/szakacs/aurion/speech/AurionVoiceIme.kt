@@ -170,7 +170,7 @@ class AurionVoiceIme : InputMethodService() {
                 WhisperEngine.transcribe(this@AurionVoiceIme, pack.id, samples, lang) { p, _ -> main.post { status.text = "Schreibe … ${(p * 100).toInt()} %" } }
             }.getOrElse { e -> status.text = "Fehler: ${e.message}"; orb.thinking = false; return@launch }
             orb.thinking = false
-            val clean = (if (s.dictCleanup) FillerCleaner.clean(text) else text).trim()
+            val clean = Vocabulary.apply(this@AurionVoiceIme, if (s.dictCleanup) FillerCleaner.clean(text) else text).trim()
             if (clean.isEmpty()) { status.text = "Nichts verstanden – nochmal versuchen?"; return@launch }
             insert(clean)
             status.text = "✓ " + clean.take(80)

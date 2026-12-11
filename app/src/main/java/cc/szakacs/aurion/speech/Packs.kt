@@ -66,8 +66,10 @@ object Packs {
     )
 
     val whisper = listOf(
-        Pack("sherpa-onnx-whisper-base", PackKind.WHISPER, "multi", "Whisper Base (empfohlen)", "Gutes Deutsch & Englisch, flott", "≈ 200 MB Download, 160 MB installiert", ASR + "sherpa-onnx-whisper-base.tar.bz2"),
+        // Reihenfolge = Vorrang: das beste installierte Modell wird verwendet
+        Pack("sherpa-onnx-nemo-parakeet-tdt-0.6b-v3-int8", PackKind.WHISPER, "multi", "Parakeet v3 (empfohlen)", "Am genauesten für Deutsch, schnell · 25 Sprachen, erkennt sie selbst", "≈ 650 MB", ASR + "sherpa-onnx-nemo-parakeet-tdt-0.6b-v3-int8.tar.bz2"),
         Pack("sherpa-onnx-whisper-small", PackKind.WHISPER, "multi", "Whisper Small", "Sehr genau, deutlich langsamer", "≈ 600 MB Download, 375 MB installiert", ASR + "sherpa-onnx-whisper-small.tar.bz2"),
+        Pack("sherpa-onnx-whisper-base", PackKind.WHISPER, "multi", "Whisper Base", "Gutes Deutsch & Englisch, flott", "≈ 200 MB Download, 160 MB installiert", ASR + "sherpa-onnx-whisper-base.tar.bz2"),
         Pack("sherpa-onnx-whisper-tiny", PackKind.WHISPER, "multi", "Whisper Tiny", "Sehr schnell, weniger genau", "≈ 110 MB Download, 100 MB installiert", ASR + "sherpa-onnx-whisper-tiny.tar.bz2"),
     )
 
