@@ -74,84 +74,224 @@ class AurionMediaService : MediaBrowserServiceCompat() {
 
     // ------------------------------------------------------------------ Liste
 
+    private val en get() = Settings.get(this).lastLang == "en"
+    private fun tr(de: String, enText: String) = if (en) enText else de
+
+    /** Aktuell gespielter Eintrag – bestimmt die Zusatztaste ("Erledigt"/"Stopp") */
+    private var current: String? = null
+
     override fun onGetRoot(clientPackageName: String, clientUid: Int, rootHints: Bundle?): BrowserRoot =
         BrowserRoot(ROOT, Bundle().apply {
             putBoolean("android.media.browse.SEARCH_SUPPORTED", true)
-            putInt("android.media.browse.CONTENT_STYLE_BROWSABLE_HINT", 1)
-            putInt("android.media.browse.CONTENT_STYLE_PLAYABLE_HINT", 1)
+            putInt("android.media.browse.CONTENT_STYLE_BROWSABLE_HINT", 2)   // Ordner als Kacheln
+            putInt("android.media.browse.CONTENT_STYLE_PLAYABLE_HINT", 1)    // Einträge als Liste
         })
 
     override fun onLoadChildren(parentId: String, result: Result<MutableList<MediaBrowserCompat.MediaItem>>) {
-        val en = Settings.get(this).lastLang == "en"
-        val items = when (parentId) {
-            ROOT -> mutableListOf(
-                playable("ask", if (en) "🎙️ Ask Aurion" else "🎙️ Frag Aurion", if (en) "Speak your question" else "Frage einsprechen"),
-                playable("q:" + (if (en) "What's the weather today?" else "Wie wird das Wetter heute?"), if (en) "Weather today" else "Wetter heute", null),
-                playable("q:" + (if (en) "What's the weather tomorrow?" else "Wie wird das Wetter morgen?"), if (en) "Weather tomorrow" else "Wetter morgen", null),
-                playable("q:" + (if (en) "What's on my shopping list?" else "Was steht auf der Einkaufsliste?"), if (en) "Shopping list" else "Einkaufsliste", if (en) "Read aloud" else "Vorlesen"),
-                playable("q:" + (if (en) "Which reminders do I have?" else "Welche Erinnerungen habe ich?"), if (en) "Reminders" else "Erinnerungen", if (en) "Read aloud" else "Vorlesen"),
-                browsable(RECENT, if (en) "Recent answers" else "Letzte Antworten"),
-            )
+        when (parentId) {
+            ROOT -> {
+                val open = Store.get(this).reminders.value.count { !it.acknowledged }
+                cc.szakacs.aurion.timers.Timers.load(this)
+                val timers = cc.szakacs.aurion.timers.Timers.timers.value.size
+                result.sendResult(mutableListOf(
+                    playable("ask", tr("Frag Aurion", "Ask Aurion"), tr("Frage einsprechen", "Speak your question"), icon("🎙", 0xFF2F7BFF)),
+                    browsable(WEATHER, tr("Wetter", "Weather"), null, icon("🌤", 0xFF1FA2C9)),
+                    browsable(REMINDERS, tr("Erinnerungen", "Reminders"), if (open > 0) tr("$open offen", "$open open") else null, icon("⏰", 0xFF7A5CFF)),
+                    browsable(SHOPPING, tr("Einkaufsliste", "Shopping list"), null, icon("🛒", 0xFF2FB38A)),
+                    browsable(TIMERS, "Timer", if (timers > 0) tr("$timers aktiv", "$timers running") else null, icon("⏱", 0xFFE0A030)),
+                    browsable(RECENT, tr("Letzte Antworten", "Recent answers"), null, icon("💬", 0xFF5A6B8C)),
+                ))
+            }
+            WEATHER -> result.sendResult(mutableListOf(
+                playable("q:" + tr("Wie wird das Wetter heute?", "What's the weather today?"), tr("Heute", "Today"), null, icon("☀", 0xFF1FA2C9)),
+                playable("q:" + tr("Wie wird das Wetter morgen?", "What's the weather tomorrow?"), tr("Morgen", "Tomorrow"), null, icon("⛅", 0xFF1FA2C9)),
+                playable("q:" + tr("Regnet es heute noch?", "Will it rain today?"), tr("Regen heute?", "Rain today?"), null, icon("☔", 0xFF1FA2C9)),
+                playable("q:" + tr("Wie wird das Wetter am Wochenende?", "What's the weather this weekend?"), tr("Wochenende", "Weekend"), null, icon("🗓", 0xFF1FA2C9)),
+            ))
+            REMINDERS -> {
+                val list = Store.get(this).reminders.value.filter { !it.acknowledged }.sortedBy { it.triggerAt }
+                val items = list.map { r ->
+                    playable("rem:${r.id}", r.text.take(60), cc.szakacs.aurion.reminders.Reminders.formatWhen(this, r.triggerAt),
+                        icon(if (r.fired) "🔔" else "⏰", if (r.fired) 0xFFE0A030 else 0xFF7A5CFF))
+                }.toMutableList()
+                items += playable("ask", tr("Neue Erinnerung", "New reminder"), tr("z. B. „Erinnere mich morgen um 8 …“", "e.g. “Remind me tomorrow at 8 …”"), icon("＋", 0xFF7A5CFF))
+                if (list.isEmpty()) items.add(0, playable("q:" + tr("Welche Erinnerungen habe ich?", "Which reminders do I have?"),
+                    tr("Keine offenen Erinnerungen", "No open reminders"), null, icon("✓", 0xFF2FB38A)))
+                result.sendResult(items)
+            }
+            SHOPPING -> {
+                result.detach()
+                scope.launch {
+                    val s = Settings.get(this@AurionMediaService)
+                    val items = mutableListOf(
+                        playable("q:" + tr("Was steht auf der Einkaufsliste?", "What's on my shopping list?"), tr("Liste vorlesen", "Read list"), null, icon("🔊", 0xFF2FB38A))
+                    )
+                    val loaded = runCatching { cc.szakacs.aurion.bring.BringClient(s).items() }
+                    loaded.getOrNull()?.forEach { b ->
+                        items += playable("shop:${b.name}", b.name, b.spec.ifBlank { null }, icon("🛒", 0xFF2FB38A))
+                    }
+                    if (loaded.isFailure) items += playable("q:" + tr("Was steht auf der Einkaufsliste?", "What's on my shopping list?"),
+                        tr("Bring! nicht verbunden", "Bring! not connected"), tr("In der App verbinden", "Connect in the app"), icon("!", 0xFF5A6B8C))
+                    else if (loaded.getOrNull().isNullOrEmpty()) items += playable("ask", tr("Liste ist leer", "List is empty"),
+                        tr("Tippen und etwas hinzufügen", "Tap to add something"), icon("＋", 0xFF2FB38A))
+                    result.sendResult(items)
+                }
+            }
+            TIMERS -> {
+                cc.szakacs.aurion.timers.Timers.load(this)
+                val items = cc.szakacs.aurion.timers.Timers.timers.value.map { t ->
+                    val min = ((t.remaining() + 59_999) / 60_000)
+                    playable("timer:${t.id}", t.label?.ifBlank { null } ?: "Timer", tr("noch $min Min.", "$min min left"), icon("⏱", 0xFFE0A030))
+                }.toMutableList()
+                listOf(5, 10, 15, 30).forEach { m ->
+                    items += playable("q:" + tr("Stelle einen Timer auf $m Minuten", "Set a timer for $m minutes"), tr("$m Minuten", "$m minutes"), tr("Timer starten", "Start timer"), icon("$m", 0xFFE0A030))
+                }
+                result.sendResult(items)
+            }
             RECENT -> {
                 val chat = Store.get(this).chat.value
-                chat.withIndex().filter { !it.value.fromUser }.toList().takeLast(10).asReversed().map { (i, m) ->
+                result.sendResult(chat.withIndex().filter { !it.value.fromUser }.toList().takeLast(10).asReversed().map { (i, m) ->
                     val q = chat.getOrNull(i - 1)?.takeIf { it.fromUser }?.text ?: "Aurion"
-                    playable("msg:$i", q.take(60), plain(m.text).take(90))
-                }.toMutableList()
+                    playable("msg:$i", q.take(60), plain(m.text).take(90), icon("💬", 0xFF5A6B8C))
+                }.toMutableList())
             }
-            else -> mutableListOf()
+            else -> result.sendResult(mutableListOf())
         }
-        result.sendResult(items)
     }
 
     override fun onSearch(query: String, extras: Bundle?, result: Result<MutableList<MediaBrowserCompat.MediaItem>>) {
         val q = query.trim()
         result.sendResult(
             if (q.isEmpty()) mutableListOf()
-            else mutableListOf(playable("q:$q", q, if (Settings.get(this).lastLang == "en") "Ask Aurion" else "Aurion fragen"))
+            else mutableListOf(playable("q:$q", q, tr("Aurion fragen", "Ask Aurion"), icon("🎙", 0xFF2F7BFF)))
         )
     }
 
-    private fun desc(id: String, title: String, sub: String?) = MediaDescriptionCompat.Builder()
+    // Symbole: farbiger Kreis mit Zeichen (ohne Rot), werden zwischengespeichert
+    private val iconCache = HashMap<String, android.graphics.Bitmap>()
+
+    private fun icon(symbol: String, color: Long): android.graphics.Bitmap = iconCache.getOrPut("$symbol$color") {
+        val size = 144
+        val bmp = android.graphics.Bitmap.createBitmap(size, size, android.graphics.Bitmap.Config.ARGB_8888)
+        val c = android.graphics.Canvas(bmp)
+        val p = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG)
+        p.shader = android.graphics.LinearGradient(0f, 0f, size.toFloat(), size.toFloat(),
+            color.toInt(), android.graphics.Color.argb(255,
+                (android.graphics.Color.red(color.toInt()) * 0.6).toInt(),
+                (android.graphics.Color.green(color.toInt()) * 0.6).toInt(),
+                (android.graphics.Color.blue(color.toInt()) * 0.6).toInt()),
+            android.graphics.Shader.TileMode.CLAMP)
+        c.drawCircle(size / 2f, size / 2f, size / 2f, p)
+        val tp = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+            this.color = android.graphics.Color.WHITE
+            textAlign = android.graphics.Paint.Align.CENTER
+            textSize = if (symbol.length > 2) 46f else 68f
+            typeface = android.graphics.Typeface.DEFAULT_BOLD
+        }
+        val y = size / 2f - (tp.descent() + tp.ascent()) / 2f
+        c.drawText(symbol, size / 2f, y, tp)
+        bmp
+    }
+
+    /** Aurion-Avatar als Titelbild der Wiedergabe */
+    private val avatar: android.graphics.Bitmap? by lazy {
+        runCatching {
+            val b = android.graphics.BitmapFactory.decodeResource(resources, R.drawable.aurion_emblem)
+            android.graphics.Bitmap.createScaledBitmap(b, 320, 320, true)
+        }.getOrNull()
+    }
+
+    private fun desc(id: String, title: String, sub: String?, bmp: android.graphics.Bitmap?) = MediaDescriptionCompat.Builder()
         .setMediaId(id)
         .setTitle(title)
         .setSubtitle(sub)
-        .setIconUri(Uri.parse("android.resource://$packageName/${R.drawable.aurion_emblem}"))
+        .apply { if (bmp != null) setIconBitmap(bmp) else setIconUri(Uri.parse("android.resource://$packageName/${R.drawable.aurion_emblem}")) }
         .build()
 
-    private fun playable(id: String, title: String, sub: String?) =
-        MediaBrowserCompat.MediaItem(desc(id, title, sub), MediaBrowserCompat.MediaItem.FLAG_PLAYABLE)
+    private fun playable(id: String, title: String, sub: String?, bmp: android.graphics.Bitmap? = null) =
+        MediaBrowserCompat.MediaItem(desc(id, title, sub, bmp), MediaBrowserCompat.MediaItem.FLAG_PLAYABLE)
 
-    private fun browsable(id: String, title: String) =
-        MediaBrowserCompat.MediaItem(desc(id, title, null), MediaBrowserCompat.MediaItem.FLAG_BROWSABLE)
+    private fun browsable(id: String, title: String, sub: String? = null, bmp: android.graphics.Bitmap? = null) =
+        MediaBrowserCompat.MediaItem(desc(id, title, sub, bmp), MediaBrowserCompat.MediaItem.FLAG_BROWSABLE)
 
     // --------------------------------------------------------------- Steuerung
 
     private val callback = object : MediaSessionCompat.Callback() {
         override fun onPlayFromMediaId(mediaId: String?, extras: Bundle?) {
             val id = mediaId ?: return
+            current = id
+            val ctx = this@AurionMediaService
             when {
                 id == "ask" -> listenAndAsk()
                 id.startsWith("q:") -> ask(id.removePrefix("q:"))
                 id.startsWith("msg:") -> {
-                    val m = Store.get(this@AurionMediaService).chat.value.getOrNull(id.removePrefix("msg:").toIntOrNull() ?: -1) ?: return
-                    say("Aurion", m.text, Settings.get(this@AurionMediaService).lastLang)
+                    val m = Store.get(ctx).chat.value.getOrNull(id.removePrefix("msg:").toIntOrNull() ?: -1) ?: return
+                    say("Aurion", m.text, Settings.get(ctx).lastLang)
+                }
+                id.startsWith("rem:") -> {
+                    val r = Store.get(ctx).reminder(id.removePrefix("rem:")) ?: return
+                    val whenText = cc.szakacs.aurion.reminders.Reminders.formatWhen(ctx, r.triggerAt)
+                    say(tr("Erinnerung", "Reminder"), tr("${r.text}. Fällig $whenText.", "${r.text}. Due $whenText."), if (en) "en" else "de")
+                }
+                id.startsWith("shop:") -> {
+                    val name = id.removePrefix("shop:")
+                    say(tr("Einkaufsliste", "Shopping list"), tr("$name steht auf der Liste.", "$name is on the list."), if (en) "en" else "de")
+                }
+                id.startsWith("timer:") -> {
+                    cc.szakacs.aurion.timers.Timers.load(ctx)
+                    val t = cc.szakacs.aurion.timers.Timers.get(ctx, id.removePrefix("timer:")) ?: return
+                    val sec = t.remaining() / 1000
+                    val txt = if (sec >= 60) tr("Noch ${sec / 60} Minuten und ${sec % 60} Sekunden.", "${sec / 60} minutes and ${sec % 60} seconds left.")
+                    else tr("Noch $sec Sekunden.", "$sec seconds left.")
+                    say(t.label?.ifBlank { null } ?: "Timer", txt, if (en) "en" else "de")
                 }
             }
         }
 
         override fun onPlayFromSearch(query: String?, extras: Bundle?) {
+            current = null
             if (query.isNullOrBlank()) listenAndAsk() else ask(query)
         }
 
-        override fun onPlay() = listenAndAsk()
+        override fun onPlay() { current = null; listenAndAsk() }
 
         // Lenkradtasten (Weiter/Zurück) starten ebenfalls "Frag Aurion", solange Aurion die aktive Medienquelle ist
-        override fun onSkipToNext() = listenAndAsk()
-        override fun onSkipToPrevious() = listenAndAsk()
+        override fun onSkipToNext() { current = null; listenAndAsk() }
+        override fun onSkipToPrevious() { current = null; listenAndAsk() }
 
         override fun onPause() = stopAll()
         override fun onStop() = stopAll()
+
+        override fun onCustomAction(action: String?, extras: Bundle?) {
+            val ctx = this@AurionMediaService
+            when (action) {
+                ACT_ASK -> { current = null; listenAndAsk() }
+                ACT_DONE -> {
+                    val id = current ?: return
+                    current = null
+                    when {
+                        id.startsWith("rem:") -> {
+                            cc.szakacs.aurion.reminders.Reminders.acknowledge(ctx, id.removePrefix("rem:"))
+                            notifyChildrenChanged(REMINDERS); notifyChildrenChanged(ROOT)
+                            say(tr("Erinnerung", "Reminder"), tr("Erledigt.", "Done."), if (en) "en" else "de")
+                        }
+                        id.startsWith("shop:") -> scope.launch {
+                            val name = id.removePrefix("shop:")
+                            val ok = runCatching { cc.szakacs.aurion.bring.BringClient(Settings.get(ctx)).removeItem(name) }.isSuccess
+                            notifyChildrenChanged(SHOPPING)
+                            say(tr("Einkaufsliste", "Shopping list"),
+                                if (ok) tr("$name abgehakt.", "$name checked off.") else tr("Das hat nicht geklappt.", "That didn't work."),
+                                if (en) "en" else "de")
+                        }
+                        id.startsWith("timer:") -> {
+                            cc.szakacs.aurion.timers.Timers.stop(ctx, id.removePrefix("timer:"))
+                            notifyChildrenChanged(TIMERS); notifyChildrenChanged(ROOT)
+                            say("Timer", tr("Timer gestoppt.", "Timer stopped."), if (en) "en" else "de")
+                        }
+                    }
+                }
+            }
+        }
     }
 
     private fun stopAll() {
@@ -168,7 +308,20 @@ class AurionMediaService : MediaBrowserServiceCompat() {
                 PlaybackStateCompat.ACTION_SKIP_TO_NEXT or PlaybackStateCompat.ACTION_SKIP_TO_PREVIOUS
         )
         .setState(s, PlaybackStateCompat.PLAYBACK_POSITION_UNKNOWN, 1f)
-        .apply { if (error != null) setErrorMessage(PlaybackStateCompat.ERROR_CODE_APP_ERROR, error) }
+        // Zusatztasten im Wiedergabe-Bildschirm
+        .addCustomAction(PlaybackStateCompat.CustomAction.Builder(ACT_ASK, tr("Nochmal fragen", "Ask again"), R.drawable.ic_car_mic).build())
+        .apply {
+            val c = current
+            if (c != null && (c.startsWith("rem:") || c.startsWith("shop:") || c.startsWith("timer:"))) {
+                val label = when {
+                    c.startsWith("timer:") -> tr("Stopp", "Stop")
+                    c.startsWith("shop:") -> tr("Abhaken", "Check off")
+                    else -> tr("Erledigt", "Done")
+                }
+                addCustomAction(PlaybackStateCompat.CustomAction.Builder(ACT_DONE, label, R.drawable.ic_car_done).build())
+            }
+            if (error != null) setErrorMessage(PlaybackStateCompat.ERROR_CODE_APP_ERROR, error)
+        }
         .build()
 
     private fun show(title: String, text: String) {
@@ -180,6 +333,7 @@ class AurionMediaService : MediaBrowserServiceCompat() {
                 .putString(MediaMetadataCompat.METADATA_KEY_DISPLAY_SUBTITLE, plain(text).take(160))
                 .putString(MediaMetadataCompat.METADATA_KEY_ALBUM, "Aurion")
                 .putString(MediaMetadataCompat.METADATA_KEY_DISPLAY_ICON_URI, "android.resource://$packageName/${R.drawable.aurion_emblem}")
+                .apply { avatar?.let { putBitmap(MediaMetadataCompat.METADATA_KEY_ALBUM_ART, it); putBitmap(MediaMetadataCompat.METADATA_KEY_DISPLAY_ICON, it) } }
                 .putLong(MediaMetadataCompat.METADATA_KEY_DURATION, -1)
                 .build()
         )
@@ -321,5 +475,11 @@ class AurionMediaService : MediaBrowserServiceCompat() {
     companion object {
         private const val ROOT = "root"
         private const val RECENT = "recent"
+        private const val WEATHER = "weather"
+        private const val REMINDERS = "reminders"
+        private const val SHOPPING = "shopping"
+        private const val TIMERS = "timers"
+        private const val ACT_ASK = "aurion.ask"
+        private const val ACT_DONE = "aurion.done"
     }
 }
