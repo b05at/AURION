@@ -47,6 +47,11 @@ private val Violet = Color(0xFF7A5CFF)
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        // Versehentlich aufs Handy installiert? Dann zur Handy-App leiten statt die Uhren-Oberfläche zu zeigen
+        if (!packageManager.hasSystemFeature(android.content.pm.PackageManager.FEATURE_WATCH)) {
+            setContent { MaterialTheme { WrongDeviceScreen() } }
+            return
+        }
         WearData.load(this)
         setContent { MaterialTheme { ReminderScreen() } }
     }
@@ -114,5 +119,34 @@ private fun ReminderScreen() {
                 )
             }
         }
+    }
+}
+
+
+@Composable
+private fun WrongDeviceScreen() {
+    val ctx = LocalContext.current
+    Column(
+        Modifier.fillMaxWidth().padding(32.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(14.dp)
+    ) {
+        Text("Das ist die Uhren-App", color = Cyan, fontSize = 22.sp, textAlign = TextAlign.Center, modifier = Modifier.padding(top = 120.dp))
+        Text(
+            "Auf dem Handy brauchst du „Aurion-….apk“ (ohne „Wear“). Lade sie herunter und installiere sie – deine Daten bleiben erhalten.",
+            color = Color.White, fontSize = 16.sp, textAlign = TextAlign.Center
+        )
+        Chip(
+            onClick = {
+                runCatching {
+                    ctx.startActivity(
+                        android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse("https://github.com/b05at/AURION/releases/latest"))
+                            .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+                    )
+                }
+            },
+            label = { Text("Handy-App herunterladen") },
+            colors = ChipDefaults.chipColors(backgroundColor = Violet),
+        )
     }
 }
