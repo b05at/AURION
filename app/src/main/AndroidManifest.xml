@@ -3,6 +3,9 @@
     xmlns:tools="http://schemas.android.com/tools">
 
     <uses-permission android:name="android.permission.INTERNET" />
+    <!-- Uhr im WLAN finden (Debugging über WLAN) -->
+    <uses-permission android:name="android.permission.ACCESS_WIFI_STATE" />
+    <uses-permission android:name="android.permission.CHANGE_WIFI_MULTICAST_STATE" />
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
     <!-- Android Auto: Aurion-Fenster aus dem Hintergrund öffnen, damit das Mikrofon erlaubt ist -->
     <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />

@@ -938,6 +938,9 @@ fun SettingsScreen(tick: Int, dictVm: DictationViewModel, onOpenChat: () -> Unit
         SectionTitle("Android Auto")
         CarSection()
 
+        SectionTitle("Uhr (Wear OS)")
+        WatchSection()
+
         SectionTitle("Sprache")
         GlassCard(Modifier.fillMaxWidth()) {
             var mode by remember { mutableStateOf(settings.langMode) }
@@ -1277,6 +1280,142 @@ fun PackRow(pack: Pack, state: PackState, selected: Boolean = false, onSelect: (
             is PackState.Failed -> Text(state.message, color = AurionColors.Amber, fontSize = 12.sp)
             else -> Unit
         }
+    }
+}
+
+/** Uhren-App vom Handy aus installieren / aktualisieren (ADB über WLAN) */
+@Composable
+private fun WatchSection() {
+    val ctx = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val tick = LocalResumeTick.current
+    val wi = cc.szakacs.aurion.wear.WatchInstaller
+    var release by remember { mutableStateOf<cc.szakacs.aurion.wear.WearRelease?>(null) }
+    val watchVersion = remember(tick, release) { wi.watchVersion(ctx) }
+    var found by remember { mutableStateOf<List<cc.szakacs.aurion.wear.adb.FoundWatch>>(emptyList()) }
+    var host by remember { mutableStateOf(wi.savedHost(ctx) ?: "") }
+    var port by remember { mutableStateOf("") }
+    var pairPort by remember { mutableStateOf("") }
+    var code by remember { mutableStateOf("") }
+    var needPair by remember { mutableStateOf(false) }
+    var busy by remember { mutableStateOf<String?>(null) }
+    var progress by remember { mutableStateOf<Float?>(null) }
+    var msg by remember { mutableStateOf<String?>(null) }
+
+    LaunchedEffect(tick) { release = wi.latest() }
+    // Uhren mit "Debugging über WLAN" im Netz suchen
+    androidx.compose.runtime.DisposableEffect(Unit) {
+        val d = cc.szakacs.aurion.wear.adb.Discovery(ctx) { list ->
+            scope.launch {
+                found = list
+                // Gefundene Ports automatisch übernehmen
+                val w = list.firstOrNull { it.host == host } ?: list.firstOrNull()
+                if (w != null) {
+                    host = w.host
+                    w.connectPort?.let { port = it.toString() }
+                    w.pairingPort?.let { pairPort = it.toString() }
+                }
+            }
+        }
+        d.start()
+        onDispose { d.stop() }
+    }
+
+    GlassCard(Modifier.fillMaxWidth()) {
+        val rel = release
+        Text(
+            when {
+                rel == null -> "Suche neueste Uhren-App …"
+                watchVersion == null -> "Neueste Uhren-App: ${rel.version}"
+                wi.isNewer(rel.version, watchVersion) -> "Update verfügbar: $watchVersion → ${rel.version}"
+                else -> "Uhren-App ist aktuell ($watchVersion)"
+            },
+            color = if (rel != null && wi.isNewer(rel.version, watchVersion)) AurionColors.Cyan else AurionColors.TextHigh,
+            style = MaterialTheme.typography.bodyLarge
+        )
+        Text(
+            "Auf der Uhr: Einstellungen › Entwickleroptionen › „Debugging über WLAN“ einschalten. Uhr und Handy müssen im selben WLAN sein.",
+            color = AurionColors.TextMid, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(top = 6.dp)
+        )
+        Text(
+            if (found.isEmpty()) "Suche Uhr im WLAN …" else "Gefunden: " + found.joinToString { it.host + (it.connectPort?.let { p -> ":$p" } ?: "") },
+            color = AurionColors.TextLow, fontSize = 12.sp, modifier = Modifier.padding(top = 4.dp)
+        )
+        Spacer(Modifier.height(8.dp))
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            OutlinedTextField(
+                value = host, onValueChange = { host = it.trim() }, modifier = Modifier.weight(1.6f),
+                label = { Text("IP der Uhr") }, singleLine = true, shape = RoundedCornerShape(14.dp), colors = fieldColors(),
+                keyboardOptions = KeyboardOptions(keyboardType = androidx.compose.ui.text.input.KeyboardType.Uri)
+            )
+            OutlinedTextField(
+                value = port, onValueChange = { port = it.filter(Char::isDigit) }, modifier = Modifier.weight(1f),
+                label = { Text("Port") }, singleLine = true, shape = RoundedCornerShape(14.dp), colors = fieldColors(),
+                keyboardOptions = KeyboardOptions(keyboardType = androidx.compose.ui.text.input.KeyboardType.Number)
+            )
+        }
+
+        if (needPair || pairPort.isNotBlank()) {
+            Spacer(Modifier.height(10.dp))
+            Text(
+                "Einmalig koppeln: Auf der Uhr bei „Debugging über WLAN“ auf „Mit Kopplungscode koppeln“ tippen und den Code hier eingeben.",
+                color = AurionColors.TextMid, style = MaterialTheme.typography.bodyMedium
+            )
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(top = 6.dp)) {
+                OutlinedTextField(
+                    value = code, onValueChange = { code = it.filter(Char::isDigit).take(6) }, modifier = Modifier.weight(1.3f),
+                    label = { Text("Kopplungscode") }, singleLine = true, shape = RoundedCornerShape(14.dp), colors = fieldColors(),
+                    keyboardOptions = KeyboardOptions(keyboardType = androidx.compose.ui.text.input.KeyboardType.Number)
+                )
+                OutlinedTextField(
+                    value = pairPort, onValueChange = { pairPort = it.filter(Char::isDigit) }, modifier = Modifier.weight(1f),
+                    label = { Text("Kopplungs-Port") }, singleLine = true, shape = RoundedCornerShape(14.dp), colors = fieldColors(),
+                    keyboardOptions = KeyboardOptions(keyboardType = androidx.compose.ui.text.input.KeyboardType.Number)
+                )
+            }
+            SecondaryButton("Koppeln", Modifier.fillMaxWidth().padding(top = 6.dp), enabled = busy == null && code.length == 6 && pairPort.isNotBlank() && host.isNotBlank()) {
+                busy = "Kopple …"; msg = null
+                scope.launch {
+                    val ok = runCatching { wi.pair(ctx, host, pairPort.toInt(), code) }
+                    busy = null
+                    msg = if (ok.getOrDefault(false)) { needPair = false; code = ""; "✓ Gekoppelt – jetzt installieren" }
+                    else "Kopplung fehlgeschlagen: ${ok.exceptionOrNull()?.message ?: "Code oder Port prüfen"}"
+                }
+            }
+        }
+
+        Spacer(Modifier.height(10.dp))
+        PrimaryButton(
+            if (watchVersion == null) "Uhren-App installieren" else "Uhren-App aktualisieren",
+            Modifier.fillMaxWidth(),
+            enabled = busy == null && rel != null && host.isNotBlank() && port.isNotBlank()
+        ) {
+            val r0 = rel ?: return@PrimaryButton
+            msg = null
+            scope.launch {
+                busy = "Starte …"
+                val res = runCatching {
+                    wi.install(ctx, host, port.toInt(), r0) { step, p -> scope.launch { busy = step; progress = p } }
+                }
+                busy = null; progress = null
+                res.onSuccess { v -> msg = "✓ Uhren-App $v installiert" }
+                res.onFailure { e ->
+                    if (e is cc.szakacs.aurion.wear.WatchInstaller.NeedsPairing) { needPair = true; msg = "Bitte zuerst einmal koppeln (siehe oben)." }
+                    else msg = e.message ?: "Fehler"
+                }
+            }
+        }
+        busy?.let { b ->
+            Text(b, color = AurionColors.Cyan, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(top = 8.dp))
+            val p = progress
+            if (p != null) LinearProgressIndicator(progress = { p }, modifier = Modifier.fillMaxWidth().padding(top = 4.dp), color = AurionColors.Cyan)
+            else LinearProgressIndicator(modifier = Modifier.fillMaxWidth().padding(top = 4.dp), color = AurionColors.Cyan)
+        }
+        msg?.let { Text(it, color = if (it.startsWith("✓")) AurionColors.Cyan else AurionColors.Amber, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(top = 8.dp)) }
+        Text(
+            "An der Uhr beim ersten Mal „Debugging zulassen“ bestätigen. Der Port ändert sich bei jedem Einschalten – Aurion findet ihn automatisch.",
+            color = AurionColors.TextLow, fontSize = 12.sp, modifier = Modifier.padding(top = 8.dp)
+        )
     }
 }
 

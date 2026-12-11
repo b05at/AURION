@@ -60,7 +60,10 @@ class PhoneWearService : WearableListenerService() {
                 Reminders.acknowledge(this, id)
                 WearSync.push(this)
             }
-            WearSync.PATH_SYNC -> WearSync.push(this)
+            WearSync.PATH_SYNC -> {
+                WatchInstaller.setWatchVersion(this, String(event.data, Charsets.UTF_8))
+                WearSync.push(this)
+            }
         }
     }
 }

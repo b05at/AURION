@@ -74,7 +74,7 @@ object WearData {
     }
 
     /** Handy um aktuelle Daten bitten */
-    suspend fun requestSync(ctx: Context): Boolean = send(ctx, PATH_SYNC, ByteArray(0))
+    suspend fun requestSync(ctx: Context): Boolean = send(ctx, PATH_SYNC, BuildConfig.VERSION_NAME.toByteArray())
 
     private suspend fun send(ctx: Context, path: String, data: ByteArray): Boolean = runCatching {
         val nodes = Wearable.getNodeClient(ctx).connectedNodes.await()

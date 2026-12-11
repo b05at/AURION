@@ -52,7 +52,15 @@ android {
         buildConfig = true
     }
     packaging {
-        resources.excludes += "/META-INF/{AL2.0,LGPL2.1}"
+        resources.excludes += setOf(
+            "/META-INF/{AL2.0,LGPL2.1}",
+            "META-INF/versions/9/OSGI-INF/MANIFEST.MF",
+            "META-INF/INDEX.LIST",
+            "META-INF/DEPENDENCIES",
+            "META-INF/LICENSE*",
+            "META-INF/NOTICE*",
+            "META-INF/BCKEY.*",
+        )
         jniLibs.useLegacyPackaging = false
     }
 }
@@ -97,4 +105,8 @@ dependencies {
     implementation("androidx.media:media:1.7.0")
     // Wear OS: Erinnerungen zur Uhr synchronisieren
     implementation("com.google.android.gms:play-services-wearable:19.0.0")
+    // Uhren-App vom Handy aus installieren: ADB über WLAN inkl. Kopplung
+    implementation("com.github.MuntashirAkon:libadb-android:3.1.1")
+    implementation("org.conscrypt:conscrypt-android:2.5.3")
+    implementation("org.bouncycastle:bcpkix-jdk15to18:1.81")
 }
