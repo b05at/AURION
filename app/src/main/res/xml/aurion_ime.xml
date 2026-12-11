@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="utf-8"?>
+<input-method xmlns:android="http://schemas.android.com/apk/res/android"
+    android:settingsActivity="cc.szakacs.aurion.ui.MainActivity"
+    android:supportsSwitchingToNextInputMethod="true">
+    <subtype
+        android:label="Aurion Diktat"
+        android:imeSubtypeMode="voice"
+        android:languageTag="de"
+        android:imeSubtypeLocale="de"
+        android:isAuxiliary="false"
+        android:overridesImplicitlyEnabledSubtype="true" />
+    <subtype
+        android:label="Aurion Dictation"
+        android:imeSubtypeMode="voice"
+        android:languageTag="en"
+        android:imeSubtypeLocale="en"
+        android:isAuxiliary="false" />
+</input-method>

@@ -935,6 +935,9 @@ fun SettingsScreen(tick: Int, dictVm: DictationViewModel, onOpenChat: () -> Unit
         MemorySection()
 
         // ---------- Sprache ----------
+        SectionTitle("Diktat-Tastatur")
+        ImeSection()
+
         SectionTitle("Android Auto")
         CarSection()
 
@@ -1280,6 +1283,46 @@ fun PackRow(pack: Pack, state: PackState, selected: Boolean = false, onSelect: (
             is PackState.Failed -> Text(state.message, color = AurionColors.Amber, fontSize = 12.sp)
             else -> Unit
         }
+    }
+}
+
+/** Aurion als Sprach-Tastatur (z. B. aus Gboard heraus) */
+@Composable
+private fun ImeSection() {
+    val ctx = LocalContext.current
+    val settings = Settings.get(ctx)
+    val tick = LocalResumeTick.current
+    val imm = ctx.getSystemService(android.view.inputmethod.InputMethodManager::class.java)
+    val enabled = remember(tick) { imm.enabledInputMethodList.any { it.packageName == ctx.packageName } }
+    val whisper = remember(tick) { Packs.firstInstalledWhisper(ctx) != null }
+    GlassCard(Modifier.fillMaxWidth()) {
+        Text(
+            "Nutze Aurions Diktat in jeder App: In Gboard auf die Tastatur-Umschalttaste (🌐 bzw. ⌨ unten rechts) tippen und „Aurion Diktat“ wählen – sprechen, fertig, der Text wird eingefügt und Gboard kommt zurück.",
+            color = AurionColors.TextMid, style = MaterialTheme.typography.bodyMedium
+        )
+        @Composable
+        fun step(ok: Boolean, label: String, action: String?, onClick: () -> Unit) {
+            Row(Modifier.fillMaxWidth().padding(top = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text(if (ok) "✓" else "•", color = if (ok) AurionColors.Cyan else AurionColors.Amber, fontSize = 18.sp, modifier = Modifier.padding(end = 8.dp))
+                Text(label, color = AurionColors.TextHigh, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
+                if (!ok && action != null) Text(action, color = AurionColors.Cyan, fontSize = 14.sp,
+                    modifier = Modifier.clip(RoundedCornerShape(12.dp)).clickable(onClick = onClick).padding(8.dp))
+            }
+        }
+        step(whisper, "Whisper-Spracherkennung geladen", null) {}
+        step(enabled, "„Aurion Diktat“ als Tastatur aktiviert", "Aktivieren") {
+            runCatching { ctx.startActivity(Intent(android.provider.Settings.ACTION_INPUT_METHOD_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
+        }
+        if (enabled) {
+            SecondaryButton("Jetzt ausprobieren / Tastatur wählen", Modifier.fillMaxWidth().padding(top = 10.dp)) { imm.showInputMethodPicker() }
+        }
+        Spacer(Modifier.height(6.dp))
+        ToggleRow("Füllwörter entfernen (äh, ähm, Wiederholungen)", settings.dictCleanup) { settings.dictCleanup = it }
+        ToggleRow("Nach dem Einfügen zurück zu Gboard", settings.imeAutoReturn) { settings.imeAutoReturn = it }
+        Text(
+            "Aurion hört nach 2 Sekunden Stille von selbst auf. Alles bleibt auf dem Handy. Gboards eigene Mikrofon-Taste lässt sich nicht umleiten – dafür ist der Tastatur-Wechsel da.",
+            color = AurionColors.TextLow, fontSize = 12.sp, modifier = Modifier.padding(top = 4.dp)
+        )
     }
 }
 

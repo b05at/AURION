@@ -191,6 +191,20 @@
         <meta-data
             android:name="com.google.android.gms.car.application"
             android:resource="@xml/automotive_app_desc" />
+        <!-- Diktat-Tastatur: aus Gboard auf "Aurion Diktat" umschalten -->
+        <service
+            android:name=".speech.AurionVoiceIme"
+            android:exported="true"
+            android:label="Aurion Diktat"
+            android:permission="android.permission.BIND_INPUT_METHOD">
+            <intent-filter>
+                <action android:name="android.view.InputMethod" />
+            </intent-filter>
+            <meta-data
+                android:name="android.view.im"
+                android:resource="@xml/aurion_ime" />
+        </service>
+
         <!-- Wear OS: Befehle von der Uhr -->
         <service
             android:name=".wear.PhoneWearService"

@@ -65,6 +65,16 @@ class Settings private constructor(private val p: SharedPreferences) {
         get() = p.getString("replyStyle", "")!!
         set(v) = p.edit().putString("replyStyle", v).apply()
 
+    /** Diktat: Füllwörter (äh, ähm …) und Wiederholungen entfernen */
+    var dictCleanup: Boolean
+        get() = p.getBoolean("dictCleanup", true)
+        set(v) = p.edit().putBoolean("dictCleanup", v).apply()
+
+    /** Diktat-Tastatur: nach dem Einfügen zurück zur vorherigen Tastatur */
+    var imeAutoReturn: Boolean
+        get() = p.getBoolean("imeAutoReturn", true)
+        set(v) = p.edit().putBoolean("imeAutoReturn", v).apply()
+
     /** Websuche automatisch bei Fragen nach Aktuellem */
     var webAuto: Boolean
         get() = p.getBoolean("webAuto", true)

@@ -94,7 +94,8 @@ class DictationViewModel(app: Application) : AndroidViewModel(app) {
             override fun onLevel(level: Float) = update { it.copy(level = level) }
             override fun onPartial(text: String) = update { it.copy(partial = text) }
             override fun onFinal(text: String) {
-                update { it.copy(text = join(it.text, text), partial = "") }
+                val t = if (cc.szakacs.aurion.data.Settings.get(ctx).dictCleanup) cc.szakacs.aurion.speech.FillerCleaner.clean(text) else text
+                update { it.copy(text = join(it.text, t), partial = "") }
                 restartLive()
             }
             override fun onError(message: String) {
@@ -166,8 +167,9 @@ class DictationViewModel(app: Application) : AndroidViewModel(app) {
                 val text = WhisperEngine.transcribe(ctx, pack.id, samples, _state.value.lang) { p, sofar ->
                     update { it.copy(busy = "Transkribiere … ${(p * 100).toInt()} %", text = join(before, sofar)) }
                 }
-                // Nicht automatisch speichern – nur über den "Speichern"-Knopf
-                update { it.copy(text = join(before, text), busy = null, source = source) }
+                // Füllwörter aufräumen (abschaltbar); nicht automatisch speichern – nur über den "Speichern"-Knopf
+                val final = if (cc.szakacs.aurion.data.Settings.get(ctx).dictCleanup) cc.szakacs.aurion.speech.FillerCleaner.clean(text) else text
+                update { it.copy(text = join(before, final), busy = null, source = source) }
             } catch (e: Exception) {
                 update { it.copy(busy = null, error = "Transkription fehlgeschlagen: ${e.message}") }
             }
