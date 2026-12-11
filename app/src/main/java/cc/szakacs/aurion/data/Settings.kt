@@ -70,6 +70,11 @@ class Settings private constructor(private val p: SharedPreferences) {
         get() = p.getBoolean("dictCleanup", true)
         set(v) = p.edit().putBoolean("dictCleanup", v).apply()
 
+    /** Diktat-Tastatur: Sprache ("de"/"en") */
+    var imeLang: String
+        get() = p.getString("imeLang", "de")!!
+        set(v) = p.edit().putString("imeLang", v).apply()
+
     /** Diktat-Tastatur: nach dem Einfügen zurück zur vorherigen Tastatur */
     var imeAutoReturn: Boolean
         get() = p.getBoolean("imeAutoReturn", true)

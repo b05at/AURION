@@ -80,6 +80,14 @@ class AurionVoiceIme : InputMethodService() {
             setOnClickListener { onClick() }
         }
         row.addView(button("⌨", false) { cancelRecording(); back() })
+        val langBtn = button(Settings.get(this).imeLang.uppercase(), false) {}
+        langBtn.setOnClickListener {
+            val s = Settings.get(this)
+            s.imeLang = if (s.imeLang == "de") "en" else "de"
+            langBtn.text = s.imeLang.uppercase()
+            status.text = if (s.imeLang == "de") "Sprache: Deutsch" else "Language: English"
+        }
+        row.addView(langBtn)
         row.addView(button("⌫", false) { currentInputConnection?.deleteSurroundingText(1, 0) })
         doneBtn = button("Fertig", true) { finishRecording() }
         row.addView(doneBtn)
@@ -155,7 +163,8 @@ class AurionVoiceIme : InputMethodService() {
         orb.thinking = true
         status.text = "Schreibe …"
         val s = Settings.get(this)
-        val lang = if (s.langMode == LangMode.AUTO) "" else s.lastLang
+        // Feste Sprache wie beim Diktat in der App – automatische Erkennung rät bei kurzen Sätzen oft falsch
+        val lang = s.imeLang
         job = scope.launch {
             val text = runCatching {
                 WhisperEngine.transcribe(this@AurionVoiceIme, pack.id, samples, lang) { p, _ -> main.post { status.text = "Schreibe … ${(p * 100).toInt()} %" } }
@@ -164,7 +173,7 @@ class AurionVoiceIme : InputMethodService() {
             val clean = (if (s.dictCleanup) FillerCleaner.clean(text) else text).trim()
             if (clean.isEmpty()) { status.text = "Nichts verstanden – nochmal versuchen?"; return@launch }
             insert(clean)
-            status.text = "✓ Eingefügt"
+            status.text = "✓ " + clean.take(80)
             if (s.imeAutoReturn) main.postDelayed({ back() }, 350)
             else doneBtn.text = "Weiter"
         }
