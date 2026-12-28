@@ -197,6 +197,7 @@ class Brain(private val ctx: Context) {
                 Pending.ShoppingItems -> return addShopping(parseItems(text), lang)
                 is Pending.WhatsAppText -> return confirmWhatsApp(p.name, p.number, cleanMessage(text), lang)
                 is Pending.WhatsAppConfirm -> Unit
+                is Pending.ChooseContact -> Unit
                 is Pending.TimerDuration -> {
                     val d = DurationParser.parse(text)
                     if (d != null) return startTimer(d.ms, p.label, lang)
