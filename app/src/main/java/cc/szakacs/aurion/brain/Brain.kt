@@ -104,6 +104,8 @@ class Brain(private val ctx: Context) {
         data class TimerDuration(val label: String?) : Pending()
         data class WhatsAppText(val name: String, val number: String) : Pending()
         data class WhatsAppConfirm(val name: String, val number: String, val text: String) : Pending()
+        /** Mehrere Kontakte gefunden – Auswahl abwarten und für [spoken] merken */
+        data class ChooseContact(val spoken: String, val options: List<ContactMatch>, val whatsapp: Boolean, val body: String, val rephrase: Boolean) : Pending()
     }
 
     private var pending: Pending? = null
@@ -161,6 +163,13 @@ class Brain(private val ctx: Context) {
                 isCancel(l) || Regex("^(nein|nö|no|nicht)\\b").containsMatchIn(l) -> Reply(t(lang, "Okay, nicht gesendet.", "Okay, not sent."), lang)
                 else -> confirmWhatsApp(p.name, p.number, cleanMessage(text), lang)   // neue Formulierung
             }
+        }
+        (pending as? Pending.ChooseContact)?.let { p ->
+            pending = null
+            if (Regex("^(abbrechen|keine?[nrs]?|niemand|nein|cancel|none|nobody)\\b", RegexOption.IGNORE_CASE).containsMatchIn(text.trim()))
+                return Reply(t(lang, "Okay, abgebrochen.", "Okay, cancelled."), lang)
+            ContactAliases.pick(text, p.options)?.let { c -> return contactChosen(p, c, lang) }
+            // Keine Auswahl erkannt -> ganz normal weiter
         }
         pending?.let { p ->
             pending = null
@@ -949,9 +958,16 @@ class Brain(private val ctx: Context) {
                 t(lang, "Damit ich Kontakte finde, erlaube bitte den Zugriff auf deine Kontakte.", "Please allow contacts access so I can find people."),
                 lang, CardKind.CALL, cardTitle = name, needsCallPermission = true
             )
-            val c = device.findContacts(name).firstOrNull()
-                ?: return Reply(t(lang, "Ich habe „$name“ nicht in deinen Kontakten gefunden.", "I couldn't find \"$name\" in your contacts."), lang)
-            c.name to c.number
+            val remembered = ContactAliases.get(ctx, name)
+            if (remembered != null) remembered.name to remembered.number else {
+                val found = device.findContacts(name)
+                if (found.isEmpty()) return Reply(t(lang, "Ich habe „$name“ nicht in deinen Kontakten gefunden.", "I couldn't find \"$name\" in your contacts."), lang)
+                if (found.map { it.name }.distinct().size > 1) {
+                    val wantsRephrase = Regex("^(dass|that)\\b", RegexOption.IGNORE_CASE).containsMatchIn(body)
+                    return askContact(name, found, whatsapp = true, body = body, rephrase = wantsRephrase, lang = lang)
+                }
+                found.first().let { it.name to it.number }
+            }
         }
         val msg = cleanMessage(body)
         if (msg.isBlank()) {
@@ -1020,6 +1036,11 @@ class Brain(private val ctx: Context) {
         // Original-Schreibweise für die Suche verwenden
         val original = Regex(Regex.escape(name), RegexOption.IGNORE_CASE).find(text)?.value ?: name
         name = original
+        // Früher ausgewählt? Dann direkt anrufen
+        ContactAliases.get(ctx, name)?.let { c ->
+            later { device.call(c.number) }
+            return Reply(t(lang, "Ich rufe ${c.name} an.", "Calling ${c.name}."), lang, CardKind.CALL, contacts = listOf(c))
+        }
         val found = device.findContacts(name)
         if (found.isEmpty()) {
             return Reply(t(lang, "Ich habe niemanden namens „$name“ in deinen Kontakten gefunden.", "I couldn't find \"$name\" in your contacts."), lang)
@@ -1031,7 +1052,34 @@ class Brain(private val ctx: Context) {
             later { device.call(c.number) }
             return Reply(t(lang, "Ich rufe ${c.name} an.", "Calling ${c.name}."), lang, CardKind.CALL, contacts = listOf(c))
         }
-        return Reply(t(lang, "Ich habe mehrere Treffer – tippe auf den richtigen Kontakt.", "I found several matches – tap the right contact."), lang, CardKind.CALL, contacts = found)
+        return askContact(name, found, whatsapp = false, body = "", rephrase = false, lang = lang)
+    }
+
+    /** Mehrere Treffer: vorlesen, antippen oder per Sprache wählen lassen */
+    private fun askContact(spoken: String, found: List<ContactMatch>, whatsapp: Boolean, body: String, rephrase: Boolean, lang: String): Reply {
+        val options = found.take(6)
+        pending = Pending.ChooseContact(spoken, options, whatsapp, body, rephrase)
+        val dupNames = options.groupBy { it.name }.filter { it.value.size > 1 }.keys
+        val list = options.mapIndexed { i, c -> "${i + 1}. ${c.name}" + (if (c.name in dupNames) " (${c.type})" else "") }
+        return Reply(
+            t(lang, "Ich habe mehrere Kontakte für „$spoken“: ${list.joinToString(", ")}. Welchen meinst du? Ich merke mir das.",
+                "I found several contacts for \"$spoken\": ${list.joinToString(", ")}. Which one? I'll remember it."),
+            lang, if (whatsapp) CardKind.NONE else CardKind.CALL, contacts = if (whatsapp) null else options, cardTitle = spoken
+        )
+    }
+
+    /** Auswahl getroffen: merken und Aktion ausführen */
+    private suspend fun contactChosen(p: Pending.ChooseContact, c: ContactMatch, lang: String): Reply {
+        ContactAliases.save(ctx, p.spoken, c)
+        val note = t(lang, " Ich merke mir: „${p.spoken}“ ist ${c.name}.", " Got it: \"${p.spoken}\" is ${c.name}.")
+        if (!p.whatsapp) {
+            later { device.call(c.number) }
+            return Reply(t(lang, "Ich rufe ${c.name} an.", "Calling ${c.name}.") + note, lang, CardKind.CALL, contacts = listOf(c))
+        }
+        val msg = cleanMessage(p.body)
+        val final = if (p.rephrase && msg.isNotBlank() && llm.isAvailable) rephrase(msg, lang) else msg
+        val r = confirmWhatsApp(c.name, c.number, final, lang)
+        return r.copy(text = r.text + note)
     }
 
     /** Anruf leicht verzögert starten, damit die Ansage nicht in den Anruf läuft */

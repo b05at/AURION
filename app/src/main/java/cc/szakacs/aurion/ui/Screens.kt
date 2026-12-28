@@ -741,6 +741,33 @@ fun RemindersScreen(vm: AssistantViewModel) {
 // Gedächtnis
 // ======================================================================
 
+/** Kontakte, die Aurion sich bei mehreren Treffern gemerkt hat ("Oma" -> Oma Maria) */
+@Composable
+private fun ContactAliasSection() {
+    val ctx = LocalContext.current
+    val all by cc.szakacs.aurion.brain.ContactAliases.all.collectAsState()
+    LaunchedEffect(Unit) { cc.szakacs.aurion.brain.ContactAliases.list(ctx) }
+    GlassCard(Modifier.fillMaxWidth()) {
+        if (all.isEmpty()) {
+            Text(
+                "Noch keine. Wenn du z. B. „Ruf Oma an“ sagst und mehrere Kontakte passen, wählst du einen aus – Aurion merkt sich das für das nächste Mal.",
+                color = AurionColors.TextMid, style = MaterialTheme.typography.bodyMedium
+            )
+        }
+        all.entries.sortedBy { it.key }.forEach { (k, c) ->
+            Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text("„${k.replaceFirstChar { it.uppercase() }}“ → ${c.name}", color = AurionColors.TextHigh, style = MaterialTheme.typography.bodyLarge)
+                    Text("${c.type} · ${c.number}", color = AurionColors.TextLow, fontSize = 12.sp)
+                }
+                IconButton(onClick = { cc.szakacs.aurion.brain.ContactAliases.remove(ctx, k) }) {
+                    Icon(Icons.Rounded.DeleteOutline, "Vergessen", tint = AurionColors.TextLow)
+                }
+            }
+        }
+    }
+}
+
 /** Eigene Anweisungen: fließen in jede Antwort ein */
 @Composable
 private fun InstructionsSection() {
@@ -933,6 +960,9 @@ fun SettingsScreen(tick: Int, dictVm: DictationViewModel, onOpenChat: () -> Unit
         // ---------- Gedächtnis ----------
         SectionTitle("Gedächtnis")
         MemorySection()
+
+        SectionTitle("Gemerkte Kontakte")
+        ContactAliasSection()
 
         // ---------- Sprache ----------
         SectionTitle("Diktat-Tastatur")

@@ -197,7 +197,11 @@ fun CallCard(contacts: List<ContactMatch>?, needsPermission: Boolean, title: Str
                 Modifier
                     .fillMaxWidth()
                     .clip(RoundedCornerShape(16.dp))
-                    .clickable { device.call(c.number) }
+                    .clickable {
+                        // Bei mehreren Treffern: Wahl für das gesagte Wort merken
+                        if ((contacts?.size ?: 0) > 1 && !title.isNullOrBlank()) cc.szakacs.aurion.brain.ContactAliases.save(ctx, title, c)
+                        device.call(c.number)
+                    }
                     .padding(vertical = 8.dp, horizontal = 4.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
