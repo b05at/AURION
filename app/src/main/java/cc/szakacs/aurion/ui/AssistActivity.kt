@@ -91,8 +91,6 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.unit.IntSize
-import cc.szakacs.aurion.assist.ScreenContext
-import cc.szakacs.aurion.vision.Vision
 import cc.szakacs.aurion.assist.AurionSession
 import cc.szakacs.aurion.data.Settings
 import cc.szakacs.aurion.ui.theme.AurionColors
@@ -135,9 +133,7 @@ class AssistActivity : ComponentActivity() {
                 })
             }
         }
-        val forced = cc.szakacs.aurion.assist.AurionInteractionService.consumeListen() ||
-            intent?.getBooleanExtra("listen", false) == true
-        if (savedInstanceState == null && (forced || Settings.get(this).listenOnOpen)) vm.startListening()
+        if (savedInstanceState == null && Settings.get(this).listenOnOpen) vm.startListening()
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -147,14 +143,8 @@ class AssistActivity : ComponentActivity() {
         vm.startListening()
     }
 
-    override fun onStart() {
-        super.onStart()
-        AppVisibility.started()
-    }
-
     override fun onStop() {
         super.onStop()
-        AppVisibility.stopped()
         if (!isChangingConfigurations) {
             vm.stop()
             finish()
@@ -175,22 +165,16 @@ class AssistActivity : ComponentActivity() {
 @Composable
 private fun AssistOverlay(vm: AssistantViewModel, onClose: () -> Unit, onOpenApp: () -> Unit) {
     val st by vm.state.collectAsState()
-    val shot by ScreenContext.screenshot.collectAsState()
     var typing by remember { mutableStateOf(false) }
     var input by remember { mutableStateOf("") }
     var visible by remember { mutableStateOf(false) }
     LaunchedEffect(Unit) { visible = true }
 
-    // Einkreisen
-    val points = remember { mutableStateListOf<Offset>() }
-    var selection by remember { mutableStateOf<Rect?>(null) }
-    var boxSize by remember { mutableStateOf(IntSize.Zero) }
-
     // Nach 20 Sekunden ohne Eingabe (Sprache, Tippen, Berührung) verschwindet der Orb –
     // am Sperrbildschirm genauso wie entsperrt. Während Aurion denkt oder spricht, läuft die Zeit nicht.
     var lastInput by remember { androidx.compose.runtime.mutableLongStateOf(android.os.SystemClock.uptimeMillis()) }
     fun touch() { lastInput = android.os.SystemClock.uptimeMillis() }
-    LaunchedEffect(st.orb, st.transcript, st.reply, st.streaming, st.lens, typing, input) { touch() }
+    LaunchedEffect(st.orb, st.transcript, st.reply, typing, input) { touch() }
     LaunchedEffect(Unit) {
         vm.level.collect { if (it > 0.25f) touch() }   // deutliche Stimme hält das Fenster offen
     }
@@ -208,14 +192,9 @@ private fun AssistOverlay(vm: AssistantViewModel, onClose: () -> Unit, onOpenApp
         }
     }
 
-    fun clearSelection() {
-        points.clear(); selection = null; vm.closeLens()
-    }
-
     Box(
         Modifier
             .fillMaxSize()
-            .onSizeChanged { boxSize = it }
             // Jede Berührung zählt als Eingabe (ohne sie abzufangen)
             .pointerInput(Unit) {
                 awaitPointerEventScope {
@@ -226,57 +205,12 @@ private fun AssistOverlay(vm: AssistantViewModel, onClose: () -> Unit, onOpenApp
                 }
             }
     ) {
-        val screenshot = shot
-        if (screenshot != null) {
-            // Kein Standbild: der echte Bildschirm bleibt sichtbar. Eingekreist wird direkt darüber,
-            // ausgeschnitten wird aus dem beim Start aufgenommenen Screenshot (wie "Circle to Search").
-            Box(
-                Modifier
-                    .fillMaxSize()
-                    .pointerInput(screenshot) {
-                        detectTapGestures(onTap = { if (st.lens == null && selection == null) onClose() else clearSelection() })
-                    }
-                    .pointerInput(screenshot) {
-                        detectDragGestures(
-                            onDragStart = { points.clear(); points.add(it); selection = null; vm.closeLens() },
-                            onDrag = { change, _ -> points.add(change.position) },
-                            onDragEnd = {
-                                if (points.size > 3) {
-                                    val pad = 24f
-                                    var r = Rect(
-                                        points.minOf { it.x } - pad, points.minOf { it.y } - pad,
-                                        points.maxOf { it.x } + pad, points.maxOf { it.y } + pad
-                                    )
-                                    // Zu kleine Auswahl (Strich) etwas aufziehen
-                                    if (r.height < 80f) r = Rect(r.left, r.center.y - 60f, r.right, r.center.y + 60f)
-                                    if (r.width < 80f) r = Rect(r.center.x - 60f, r.top, r.center.x + 60f, r.bottom)
-                                    selection = r
-                                    if (boxSize.width > 0) {
-                                        val sx = screenshot.width.toFloat() / boxSize.width
-                                        val sy = screenshot.height.toFloat() / boxSize.height
-                                        val crop = Vision.crop(
-                                            screenshot,
-                                            android.graphics.Rect((r.left * sx).toInt(), (r.top * sy).toInt(), (r.right * sx).toInt(), (r.bottom * sy).toInt())
-                                        )
-                                        typing = false
-                                        vm.analyzeImage(crop)
-                                    }
-                                }
-                            }
-                        )
-                    }
-            ) {
-                SelectionLayer(points, selection)
-            }
-        } else {
-            // Ohne Screenshot: Bildschirm bleibt unverändert, Tippen daneben schließt
-            Box(
-                Modifier
-                    .fillMaxSize()
-                    .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) { onClose() }
-            )
-        }
-
+        // Bildschirm bleibt unverändert, Tippen daneben schließt
+        Box(
+            Modifier
+                .fillMaxSize()
+                .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) { onClose() }
+        )
 
         // Nur der Rand leuchtet – der Bildschirm selbst bleibt unverändert
         EdgeGlow(st.orb)
@@ -292,26 +226,16 @@ private fun AssistOverlay(vm: AssistantViewModel, onClose: () -> Unit, onOpenApp
                     .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) { },
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
-                val lens = st.lens
-                if (lens != null) {
-                    LensCard(lens, vm, Modifier.fillMaxWidth()) { clearSelection() }
-                    Spacer(Modifier.height(12.dp))
-                } else {
-                    st.reply?.let { reply ->
-                        Box(Modifier.heightIn(max = 420.dp).verticalScroll(rememberScrollState())) {
-                            ReplyCard(reply, Modifier.fillMaxWidth(), onCheckItem = { vm.checkOffShopping(it) }, onConfirm = { yes -> vm.submit(if (yes) "Ja" else "Abbrechen") })
-                        }
-                        Spacer(Modifier.height(14.dp))
+                st.reply?.let { reply ->
+                    Box(Modifier.heightIn(max = 420.dp).verticalScroll(rememberScrollState())) {
+                        ReplyCard(reply, Modifier.fillMaxWidth(), onCheckItem = { vm.checkOffShopping(it) })
                     }
-                    st.streaming?.let { s ->
-                        GlassCard(Modifier.fillMaxWidth()) { MarkdownText(s) }
-                        Spacer(Modifier.height(14.dp))
-                    }
+                    Spacer(Modifier.height(14.dp))
                 }
 
                 // Nur echtes Transkript bzw. Fehlerhinweis – keine Platzhaltertexte
                 val shown = when {
-                    st.transcript.isNotBlank() && lens == null -> st.transcript
+                    st.transcript.isNotBlank() -> st.transcript
                     st.hint != null -> st.hint!!
                     else -> ""
                 }
@@ -368,7 +292,7 @@ private fun AssistOverlay(vm: AssistantViewModel, onClose: () -> Unit, onOpenApp
                 // Nur der Orb: Tippen = zuhören/stoppen, lange drücken = Tastatur
                 Box(
                     Modifier
-                        .size(if (lens != null) 96.dp else 150.dp)
+                        .size(150.dp)
                         .combinedClickable(
                             interactionSource = remember { MutableInteractionSource() },
                             indication = null,
@@ -377,43 +301,10 @@ private fun AssistOverlay(vm: AssistantViewModel, onClose: () -> Unit, onOpenApp
                         ),
                     contentAlignment = Alignment.Center
                 ) {
-                    AurionOrb(st.orb, level = { vm.level.value }, size = if (lens != null) 96.dp else 150.dp)
+                    AurionOrb(st.orb, level = { vm.level.value }, size = 150.dp)
                 }
             }
         }
-        }
-    }
-}
-
-/** Leuchtende Spur beim Einkreisen + abgedunkelter Rest nach der Auswahl */
-@Composable
-private fun SelectionLayer(points: List<Offset>, selection: Rect?) {
-    val t = rememberInfiniteTransition(label = "sel")
-    val phase by t.animateFloat(0f, 360f, infiniteRepeatable(tween(3000, easing = LinearEasing)), label = "phase")
-    Canvas(Modifier.fillMaxSize()) {
-        if (selection != null) {
-            val cut = Path().apply { addRoundRect(androidx.compose.ui.geometry.RoundRect(selection, CornerRadius(28f))) }
-            clipPath(cut, ClipOp.Difference) { drawRect(Color(0x8C000000)) }
-            val c = selection.center
-            val brush = ShaderBrush(
-                android.graphics.SweepGradient(
-                    c.x, c.y,
-                    intArrayOf(AurionColors.Blue.toArgb(), AurionColors.Cyan.toArgb(), Color.White.toArgb(), AurionColors.Indigo.toArgb(), AurionColors.Blue.toArgb()),
-                    null
-                ).apply { setLocalMatrix(android.graphics.Matrix().apply { setRotate(phase, c.x, c.y) }) }
-            )
-            drawRoundRect(brush, selection.topLeft, selection.size, CornerRadius(28f), style = Stroke(width = 10f), alpha = 0.35f)
-            drawRoundRect(brush, selection.topLeft, selection.size, CornerRadius(28f), style = Stroke(width = 4f))
-        }
-        if (points.size > 1) {
-            val path = Path().apply {
-                moveTo(points[0].x, points[0].y)
-                for (i in 1 until points.size) lineTo(points[i].x, points[i].y)
-            }
-            val alpha = if (selection != null) 0.5f else 1f
-            drawPath(path, AurionColors.Blue.copy(alpha = 0.35f * alpha), style = Stroke(width = 34f, cap = StrokeCap.Round, join = StrokeJoin.Round))
-            drawPath(path, AurionColors.Cyan.copy(alpha = 0.7f * alpha), style = Stroke(width = 14f, cap = StrokeCap.Round, join = StrokeJoin.Round))
-            drawPath(path, Color.White.copy(alpha = alpha), style = Stroke(width = 5f, cap = StrokeCap.Round, join = StrokeJoin.Round))
         }
     }
 }

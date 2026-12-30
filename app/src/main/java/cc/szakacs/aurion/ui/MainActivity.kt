@@ -25,7 +25,7 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Forum
+import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.NotificationsActive
 import androidx.compose.material.icons.rounded.Psychology
 import androidx.compose.material.icons.rounded.Tune
@@ -59,7 +59,6 @@ import cc.szakacs.aurion.ui.theme.AurionTheme
 class MainActivity : ComponentActivity() {
 
     private val vm: AssistantViewModel by viewModels()
-    private val dictVm: DictationViewModel by viewModels()
     private val resumeTick = mutableIntStateOf(0)
     private var requestedTab by mutableStateOf<String?>(null)
 
@@ -71,19 +70,12 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         requestedTab = intent?.getStringExtra("tab")
         cc.szakacs.aurion.speech.Packs.resume(this)
-        // Wake Word wurde entfernt: altes Erkennungsmodell aufräumen
-        runCatching { cc.szakacs.aurion.speech.Packs.dir(this, "sherpa-onnx-kws-zipformer-gigaspeech-3.3M-2024-01-01").deleteRecursively() }
-        // Nur bei einem echten Neustart der App mit leerem Gespräch beginnen
-        // (nicht, wenn Android die App im Hintergrund kurz entladen hat)
-        if (savedInstanceState == null) {
-            // Aus der Fertig-Benachrichtigung geöffnet: Antwort zeigen statt neu anfangen
-            if (intent?.getBooleanExtra("keepChat", false) != true) vm.newConversation()
-            handleShare(intent)
-        }
+        // Entfernte Funktionen: alte Sprachmodelle und Daten einmalig aufräumen (Speicherplatz freigeben)
+        if (savedInstanceState == null) cc.szakacs.aurion.data.Cleanup.run(this)
         setContent {
             AurionTheme {
                 androidx.compose.runtime.CompositionLocalProvider(LocalResumeTick provides resumeTick.intValue) {
-                    AurionMain(vm, dictVm, resumeTick.intValue, requestedTab) { requestedTab = null }
+                    AurionMain(vm, resumeTick.intValue, requestedTab) { requestedTab = null }
                 }
             }
         }
@@ -92,74 +84,15 @@ class MainActivity : ComponentActivity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         requestedTab = intent.getStringExtra("tab")
-        handleShare(intent)
-    }
-
-    /** Von anderen Apps geteilte Texte/Bilder oder markierter Text ("Frag Aurion") */
-    private fun handleShare(intent: Intent?) {
-        intent ?: return
-        if (intent.getBooleanExtra("startDictation", false)) {
-            requestedTab = "chat"
-            intent.removeExtra("startDictation")
-            window.decorView.postDelayed({ if (!dictVm.state.value.recording) dictVm.start() }, 1500)
-            return
-        }
-        val text = when (intent.action) {
-            Intent.ACTION_SEND -> intent.getStringExtra(Intent.EXTRA_TEXT)
-            Intent.ACTION_PROCESS_TEXT -> intent.getCharSequenceExtra(Intent.EXTRA_PROCESS_TEXT)?.toString()
-            else -> null
-        }
-        val streamUri: android.net.Uri? = if (intent.action == Intent.ACTION_SEND) {
-            if (Build.VERSION.SDK_INT >= 33) intent.getParcelableExtra(Intent.EXTRA_STREAM, android.net.Uri::class.java)
-            else @Suppress("DEPRECATION") intent.getParcelableExtra<android.net.Uri>(Intent.EXTRA_STREAM)
-        } else null
-        if (streamUri != null && (intent.type?.startsWith("audio/") == true || intent.type == "application/ogg" || intent.type?.startsWith("video/") == true)) {
-            requestedTab = "chat"
-            dictVm.transcribeFile(streamUri)
-            return
-        }
-        if (streamUri != null && intent.type?.startsWith("image/") != true) {
-            requestedTab = "chat"
-            vm.attach(streamUri)
-            return
-        }
-        val imageUri: android.net.Uri? = if (intent.action == Intent.ACTION_SEND && intent.type?.startsWith("image/") == true) {
-            if (Build.VERSION.SDK_INT >= 33) intent.getParcelableExtra(Intent.EXTRA_STREAM, android.net.Uri::class.java)
-            else @Suppress("DEPRECATION") intent.getParcelableExtra<android.net.Uri>(Intent.EXTRA_STREAM)
-        } else null
-        when {
-            imageUri != null -> runCatching {
-                val src = android.graphics.ImageDecoder.createSource(contentResolver, imageUri)
-                val bmp = android.graphics.ImageDecoder.decodeBitmap(src) { d, _, _ ->
-                    d.allocator = android.graphics.ImageDecoder.ALLOCATOR_SOFTWARE
-                    d.setTargetSampleSize(2)
-                }
-                requestedTab = "chat"
-                vm.analyzeImage(bmp, autoExplain = false, title = "Geteiltes Bild")
-            }
-            !text.isNullOrBlank() -> {
-                requestedTab = "chat"
-                vm.analyzeText(text)
-            }
-        }
-    }
-
-    override fun onStart() {
-        super.onStart()
-        AppVisibility.started()
     }
 
     override fun onResume() {
         super.onResume()
         resumeTick.intValue++
-        AnswerNotifier.clear(this)
     }
 
-    // Das Gespräch bleibt erhalten, solange die App läuft – auch im Hintergrund.
-    // Geleert wird nur bei einem neuen Start (nach Beenden der App), siehe onCreate.
     override fun onStop() {
         super.onStop()
-        AppVisibility.stopped()
         vm.pauseAudio()
     }
 }
@@ -169,7 +102,7 @@ private enum class Tab(val key: String, val label: String) {
 }
 
 @Composable
-private fun AurionMain(vm: AssistantViewModel, dictVm: DictationViewModel, tick: Int, requestedTab: String?, consumeTab: () -> Unit) {
+private fun AurionMain(vm: AssistantViewModel, tick: Int, requestedTab: String?, consumeTab: () -> Unit) {
     var tab by rememberSaveable { mutableStateOf(Tab.CHAT) }
     LaunchedEffect(requestedTab) {
         requestedTab?.let { key -> Tab.entries.firstOrNull { it.key == key }?.let { tab = it } }
@@ -180,7 +113,8 @@ private fun AurionMain(vm: AssistantViewModel, dictVm: DictationViewModel, tick:
     LaunchedEffect(Unit) {
         val perms = buildList {
             add(Manifest.permission.RECORD_AUDIO)
-            add(Manifest.permission.ACCESS_COARSE_LOCATION)
+            add(Manifest.permission.READ_CONTACTS)
+            add(Manifest.permission.CALL_PHONE)
             if (Build.VERSION.SDK_INT >= 33) add(Manifest.permission.POST_NOTIFICATIONS)
         }
         permLauncher.launch(perms.toTypedArray())
@@ -201,9 +135,9 @@ private fun AurionMain(vm: AssistantViewModel, dictVm: DictationViewModel, tick:
             Header()
             Box(Modifier.weight(1f).fillMaxWidth()) {
                 when (tab) {
-                    Tab.CHAT -> ChatScreen(vm, dictVm)
+                    Tab.CHAT -> HomeScreen(vm)
                     Tab.REMINDERS -> RemindersScreen(vm)
-                    Tab.SETTINGS -> SettingsScreen(tick, dictVm) { tab = Tab.CHAT }
+                    Tab.SETTINGS -> SettingsScreen(tick)
                 }
             }
             NavigationBar(containerColor = Color(0xCC070B16), tonalElevation = 0.dp) {
@@ -214,7 +148,7 @@ private fun AurionMain(vm: AssistantViewModel, dictVm: DictationViewModel, tick:
                         icon = {
                             Icon(
                                 when (t) {
-                                    Tab.CHAT -> Icons.Rounded.Forum
+                                    Tab.CHAT -> Icons.Rounded.GraphicEq
                                     Tab.REMINDERS -> Icons.Rounded.NotificationsActive
                                     Tab.SETTINGS -> Icons.Rounded.Tune
                                 }, t.label

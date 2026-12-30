@@ -66,12 +66,7 @@ fun ReplyCard(
     modifier: Modifier = Modifier,
     showText: Boolean = true,
     onCheckItem: ((String) -> Unit)? = null,
-    onConfirm: ((Boolean) -> Unit)? = null,
 ) {
-    if (reply.card == CardKind.MESSAGE) {
-        MessageCard(reply, modifier, onConfirm)
-        return
-    }
     if (reply.card == CardKind.TIMER && reply.timerId != null || reply.card == CardKind.CALL) {
         Column(modifier) {
             if (showText) {
@@ -97,18 +92,6 @@ fun ReplyCard(
         }
         return
     }
-    if (reply.weather != null) {
-        Column(modifier) {
-            WeatherCard(reply.weather, reply.weatherDay, Modifier.fillMaxWidth())
-            if (showText) {
-                Spacer(Modifier.size(12.dp))
-                GlassCard(Modifier.fillMaxWidth()) {
-                    Text(reply.text, style = MaterialTheme.typography.bodyLarge, color = AurionColors.TextHigh)
-                }
-            }
-        }
-        return
-    }
     GlassCard(modifier) {
         Text(reply.text, style = MaterialTheme.typography.bodyLarge, color = AurionColors.TextHigh)
         if (reply.card != CardKind.NONE && (reply.cardTitle != null || reply.cardLines.isNotEmpty())) {
@@ -125,8 +108,6 @@ fun ReplyCard(
                         when (reply.card) {
                             CardKind.REMINDER -> Icons.Rounded.NotificationsActive
                             CardKind.SHOPPING -> Icons.Rounded.ShoppingBasket
-                            CardKind.MEMORY -> Icons.Rounded.Psychology
-                            CardKind.WEATHER -> Icons.Rounded.WbSunny
                             else -> Icons.Rounded.AutoAwesome
                         }
                     )
@@ -137,45 +118,6 @@ fun ReplyCard(
                     Text(it, style = MaterialTheme.typography.bodyMedium, color = AurionColors.TextMid, modifier = Modifier.padding(top = 6.dp, start = 42.dp))
                 }
             }
-        }
-    }
-}
-
-/** WhatsApp-Nachricht zur Bestätigung (Vorschau wie eine Sprechblase) */
-@Composable
-fun MessageCard(reply: Reply, modifier: Modifier = Modifier, onConfirm: ((Boolean) -> Unit)?) {
-    GlassCard(modifier) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Box(
-                Modifier.size(40.dp).clip(CircleShape).background(Brush.linearGradient(listOf(AurionColors.Blue, AurionColors.Cyan))),
-                contentAlignment = Alignment.Center
-            ) { Text(reply.msgTo?.firstOrNull()?.uppercase() ?: "?", color = Color.White, style = MaterialTheme.typography.titleMedium) }
-            Spacer(Modifier.width(10.dp))
-            Column(Modifier.weight(1f)) {
-                Text(reply.msgTo ?: "WhatsApp", color = AurionColors.TextHigh, style = MaterialTheme.typography.titleMedium)
-                Text("WhatsApp", color = AurionColors.TextMid, style = MaterialTheme.typography.bodyMedium)
-            }
-        }
-        reply.msgText?.let { msg ->
-            Spacer(Modifier.size(12.dp))
-            Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.CenterEnd) {
-                Text(
-                    msg, color = Color.White, style = MaterialTheme.typography.bodyLarge,
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(topStart = 18.dp, topEnd = 18.dp, bottomStart = 18.dp, bottomEnd = 4.dp))
-                        .background(Brush.linearGradient(listOf(AurionColors.Blue, Color(0xFF3A66E8))))
-                        .padding(horizontal = 14.dp, vertical = 10.dp)
-                )
-            }
-        }
-        Spacer(Modifier.size(12.dp))
-        when {
-            reply.msgSent -> Text("✓ " + reply.text, color = AurionColors.Cyan, style = MaterialTheme.typography.bodyMedium)
-            reply.msgText != null && onConfirm != null -> Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                PrimaryButton("Senden", Modifier.weight(1f)) { onConfirm(true) }
-                SecondaryButton("Abbrechen", Modifier.weight(1f)) { onConfirm(false) }
-            }
-            else -> Text(reply.text, color = AurionColors.TextMid, style = MaterialTheme.typography.bodyMedium)
         }
     }
 }

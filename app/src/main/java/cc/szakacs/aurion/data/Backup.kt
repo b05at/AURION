@@ -9,19 +9,22 @@ import org.json.JSONArray
 import org.json.JSONObject
 
 /**
- * Sicherung aller Aurion-Daten in eine JSON-Datei (Erinnerungen, Gedächtnis, Transkripte, Einstellungen).
+ * Sicherung der Aurion-Daten in eine JSON-Datei (Erinnerungen, gemerkte Kontakte, Einstellungen).
  * Passwörter und Tokens werden aus Sicherheitsgründen nicht mitgesichert.
  */
 object Backup {
-    private val secretKeys = setOf("bringPw", "bringToken", "bringExp", "hfToken", "downloadId", "downloadTarget")
+    private val secretKeys = setOf("bringPw", "bringToken", "bringExp", "hfToken")
 
     suspend fun export(ctx: Context, uri: Uri) = withContext(Dispatchers.IO) {
         val store = Store.get(ctx)
         val o = JSONObject()
             .put("app", "Aurion").put("version", 1).put("created", System.currentTimeMillis())
             .put("reminders", JSONArray().apply { store.reminders.value.forEach { put(it.toJson()) } })
-            .put("memory", JSONArray().apply { store.memory.value.forEach { put(it.toJson()) } })
-            .put("transcripts", JSONArray().apply { store.transcripts.value.forEach { put(it.toJson()) } })
+            .put("contacts", JSONObject().apply {
+                cc.szakacs.aurion.brain.ContactAliases.list(ctx).forEach { (k, c) ->
+                    put(k, JSONObject().put("name", c.name).put("number", c.number).put("type", c.type))
+                }
+            })
         val prefs = JSONObject()
         ctx.getSharedPreferences("aurion", Context.MODE_PRIVATE).all.forEach { (k, v) ->
             if (k in secretKeys || v == null) return@forEach
@@ -36,22 +39,19 @@ object Backup {
         val o = JSONObject(ctx.contentResolver.openInputStream(uri)!!.use { it.readBytes().toString(Charsets.UTF_8) })
         require(o.optString("app") == "Aurion") { "Keine Aurion-Sicherung" }
         val store = Store.get(ctx)
-        var r = 0; var m = 0; var t = 0
+        var r = 0; var c = 0
         o.optJSONArray("reminders")?.let { a ->
             for (i in 0 until a.length()) runCatching {
                 val rem = Reminder.fromJson(a.getJSONObject(i))
                 if (store.reminder(rem.id) == null) { store.upsertReminder(rem); r++ }
             }
         }
-        o.optJSONArray("memory")?.let { a ->
-            val existing = store.memory.value.map { it.text.lowercase() }.toSet()
-            for (i in 0 until a.length()) runCatching {
-                val f = MemoryFact.fromJson(a.getJSONObject(i))
-                if (f.text.lowercase() !in existing) { store.addMemory(f.text); m++ }
+        o.optJSONObject("contacts")?.let { js ->
+            js.keys().forEach { k ->
+                val e = js.getJSONObject(k)
+                cc.szakacs.aurion.brain.ContactAliases.save(ctx, k, cc.szakacs.aurion.brain.ContactMatch(e.optString("name"), e.optString("number"), e.optString("type")))
+                c++
             }
-        }
-        o.optJSONArray("transcripts")?.let { a ->
-            for (i in 0 until a.length()) runCatching { store.saveTranscript(Transcript.fromJson(a.getJSONObject(i))); t++ }
         }
         o.optJSONObject("settings")?.let { s ->
             val ed = ctx.getSharedPreferences("aurion", Context.MODE_PRIVATE).edit()
@@ -69,6 +69,6 @@ object Backup {
             ed.apply()
         }
         withContext(Dispatchers.Main) { Reminders.restoreAll(ctx) }
-        "Wiederhergestellt: $r Erinnerungen, $m Gedächtnis-Einträge, $t Transkripte ✓"
+        "Wiederhergestellt: $r Erinnerungen, $c Kontakte ✓"
     }
 }

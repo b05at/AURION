@@ -7,7 +7,7 @@ plugins {
 val buildNumber = (System.getenv("GITHUB_RUN_NUMBER") ?: "1").toInt()
 
 android {
-    // Lint kann die mit Java 25 gebauten LiteRT-LM-Klassen nicht lesen
+    // Lint-Prüfung blockiert den Release-Build nicht
     lint {
         checkReleaseBuilds = false
         abortOnError = false
@@ -54,12 +54,6 @@ android {
     packaging {
         resources.excludes += setOf(
             "/META-INF/{AL2.0,LGPL2.1}",
-            "META-INF/versions/9/OSGI-INF/MANIFEST.MF",
-            "META-INF/INDEX.LIST",
-            "META-INF/DEPENDENCIES",
-            "META-INF/LICENSE*",
-            "META-INF/NOTICE*",
-            "META-INF/BCKEY.*",
         )
         jniLibs.useLegacyPackaging = false
     }
@@ -85,28 +79,9 @@ dependencies {
     implementation("androidx.lifecycle:lifecycle-viewmodel-compose:2.8.7")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.9.0")
 
-    // Lokales LLM (on-device)
-    implementation("com.google.mediapipe:tasks-genai:0.10.27")
-    // LiteRT-LM: Googles neue On-Device-LLM-Laufzeit (Gemma 4, .litertlm)
-    implementation("com.google.ai.edge.litertlm:litertlm-android:latest.release")
-    // MPImage/BitmapImageBuilder für Bild-Eingaben (Gemma 3n)
-    implementation("com.google.mediapipe:tasks-core:0.10.21")
-
-    // On-Device Texterkennung + Objekterkennung (gebündelte Modelle, offline)
-    implementation("com.google.mlkit:text-recognition:16.0.1")
-    implementation("com.google.mlkit:image-labeling:17.0.9")
-
-    // Natürliche Offline-Stimmen (Piper/VITS) + Whisper-Spracherkennung
+    // Offline-Stimmen (Piper/Supertonic) + Spracherkennung (Parakeet/Whisper) über sherpa-onnx
     // Die AAR wird im CI-Build von den sherpa-onnx-Releases geladen (siehe .github/workflows/build.yml)
     implementation(files("libs/sherpa-onnx-1.13.7.aar"))
     implementation("org.apache.commons:commons-compress:1.27.1")
 
-    // Android Auto (Car App Library)
-    implementation("androidx.media:media:1.7.0")
-    // Wear OS: Erinnerungen zur Uhr synchronisieren
-    implementation("com.google.android.gms:play-services-wearable:19.0.0")
-    // Uhren-App vom Handy aus installieren: ADB über WLAN inkl. Kopplung
-    implementation("com.github.MuntashirAkon:libadb-android:3.1.1")
-    implementation("org.conscrypt:conscrypt-android:2.5.3")
-    implementation("org.bouncycastle:bcpkix-jdk15to18:1.81")
 }

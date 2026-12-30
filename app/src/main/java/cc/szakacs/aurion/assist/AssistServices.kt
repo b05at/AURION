@@ -1,9 +1,6 @@
 package cc.szakacs.aurion.assist
 
-import android.app.assist.AssistContent
-import android.app.assist.AssistStructure
 import android.content.Context
-import android.graphics.Bitmap
 import android.content.Intent
 import android.os.Bundle
 import android.os.Handler
@@ -20,36 +17,6 @@ import cc.szakacs.aurion.voice.Recognizers
 
 /** Macht Aurion als "Digitaler Assistent" auswählbar (Seitentaste / Assistent-Geste). */
 class AurionInteractionService : VoiceInteractionService() {
-    override fun onReady() {
-        super.onReady()
-        instance = this
-    }
-
-    override fun onShutdown() {
-        if (instance === this) instance = null
-        super.onShutdown()
-    }
-
-    companion object {
-        @Volatile private var instance: AurionInteractionService? = null
-        @Volatile private var listenAt = 0L
-
-        /** Assistent öffnen und sofort zuhören (z. B. aus Android Auto). false = Aurion ist nicht als Assistent gesetzt */
-        fun launchListening(): Boolean {
-            val s = instance ?: return false
-            listenAt = android.os.SystemClock.uptimeMillis()
-            android.os.Handler(android.os.Looper.getMainLooper()).post { runCatching { s.showSession(Bundle(), 0) } }
-            return true
-        }
-
-        /** Vom Overlay abgefragt: soll es direkt zuhören? */
-        fun consumeListen(): Boolean {
-            val r = android.os.SystemClock.uptimeMillis() - listenAt < 8000
-            listenAt = 0
-            return r
-        }
-    }
-
     /** Seitentaste auf dem Sperrbildschirm: Overlay direkt dort anzeigen */
     override fun onLaunchVoiceAssistFromKeyguard() {
         runCatching { showSession(Bundle(), 0) }
@@ -70,7 +37,6 @@ class AurionSession(ctx: Context) : VoiceInteractionSession(ctx) {
     }
 
     override fun onPrepareShow(args: Bundle?, showFlags: Int) {
-        ScreenContext.clear()
         super.onPrepareShow(args, showFlags)
         // Kein eigenes Session-Fenster – die Oberfläche ist die AssistActivity
         setUiEnabled(false)
@@ -86,17 +52,6 @@ class AurionSession(ctx: Context) : VoiceInteractionSession(ctx) {
         } catch (e: Exception) {
             runCatching { context.startActivity(intent) }
         }
-    }
-
-    @Deprecated("Deprecated in Java")
-    override fun onHandleAssist(data: Bundle?, structure: AssistStructure?, content: AssistContent?) {
-        // Text der Vordergrund-App ("Text auf dem Bildschirm verwenden")
-        runCatching { ScreenContext.setStructure(structure) }
-    }
-
-    override fun onHandleScreenshot(screenshot: Bitmap?) {
-        // Screenshot ("Screenshot verwenden") – Basis für die Bildschirm-Lupe
-        ScreenContext.setScreenshot(screenshot?.copy(Bitmap.Config.ARGB_8888, false))
     }
 
     override fun onDestroy() {
